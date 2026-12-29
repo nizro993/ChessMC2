@@ -1,0 +1,105 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://jitpack.io' }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    // Legal chess moves, FEN and PGN support. Included into the final mod jar.
+    include(implementation('com.github.bhlangonijr:chesslib:1.3.7'))
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+jar {
+    from('LICENSE') {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+        }
+    }
+}
+
+// Run the independent chess core smoke test before shipping the mod.
+tasks.register('chessSmokeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.blockknight.client.chess.SmokeTest'
+}
+tasks.named('check') { dependsOn 'chessSmokeTest' }
+// This project uses a self-contained JavaExec smoke test, not JUnit discovery.
+tasks.named('test') { enabled = false }
+
+// Standalone relay (not a Minecraft mod). Its own small, explicit dependency set.
+configurations { relayDeps }
+dependencies {
+    relayDeps 'com.github.bhlangonijr:chesslib:1.3.7'
+    relayDeps 'com.google.code.gson:gson:2.13.2'
+    relayDeps 'org.apache.commons:commons-lang3:3.19.0'
+}
+tasks.register('relayJar', Jar) {
+    dependsOn classes
+    archiveFileName = "blockknight-relay-${project.version}.jar"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest { attributes 'Main-Class': 'dev.blockknight.client.online.Relay' }
+    from(sourceSets.main.output) {
+        include 'dev/blockknight/client/online/Relay*.class'
+        include 'dev/blockknight/client/online/Wire*.class'
+        include 'dev/blockknight/client/chess/LocalGame*.class'
+        include 'dev/blockknight/client/chess/ChessEngine*.class'
+        include 'dev/blockknight/client/chess/Stockfish*.class'
+        include 'dev/blockknight/client/chess/AnalysisOptions*.class'
+        include 'dev/blockknight/client/chess/MoveCategory*.class'
+        include 'dev/blockknight/client/chess/MoveClassifier*.class'
+        include 'dev/blockknight/client/chess/OpeningBook*.class'
+    }
+    from { configurations.relayDeps.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class'
+}
+tasks.register('relaySmokeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.blockknight.client.online.RelaySmokeTest'
+}
+tasks.named('check') { dependsOn 'relaySmokeTest' }
+
+tasks.named('jar') { from('third-party') { into 'META-INF/blockknight-licenses' } }
+tasks.named('relayJar') { from('third-party') { into 'META-INF/blockknight-licenses' }; from('LICENSE') { into 'META-INF/blockknight-licenses' } }
+
+tasks.register('analysisSmokeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.blockknight.client.chess.AnalysisSmokeTest'
+}
+tasks.named('check') { dependsOn 'analysisSmokeTest' }

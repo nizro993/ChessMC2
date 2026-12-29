@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "blockknight",
+  "version": "${version}",
+  "name": "BlockKnight",
+  "description": "An independent client-side chess companion for Minecraft. Not affiliated with Chess.com.",
+  "authors": [
+    "BlockKnight contributors"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.blockknight.client.BlockKnightClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

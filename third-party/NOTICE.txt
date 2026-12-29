@@ -1,0 +1,6 @@
+BlockKnight source: MIT.
+Chesslib (https://github.com/bhlangonijr/chesslib), Copyright bhlangonijr and contributors, Apache License 2.0.
+Gson (https://github.com/google/gson), Copyright Google LLC and contributors, Apache License 2.0.
+Apache Commons Lang (https://commons.apache.org/proper/commons-lang/), Copyright The Apache Software Foundation, Apache License 2.0.
+Stockfish is NOT distributed with this project; the optional executable is obtained independently by the user.
+Minecraft, Fabric and Chess.com are separate projects/services. BlockKnight is independent and is not endorsed by their owners.
