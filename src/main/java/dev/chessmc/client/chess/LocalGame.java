@@ -18,13 +18,16 @@ public final class LocalGame {
     public Side human = Side.WHITE;
     public int minutes = 5;
     public String botName = "ChessMC Bot";
+    public String localName="Player";
     private String onlineWhite="White",onlineBlack="Black";
     private long whiteMs = 300000, blackMs = 300000, previous = 0;
     private String result = "*";
     private String reason = "";
+    private String started=java.time.Instant.now().toString();
 
     public List<Ply> history() { return List.copyOf(history); }
     public String result() { return result; }
+    public String started(){return started;}
     public String onlineName(Side side){return side==Side.WHITE?onlineWhite:onlineBlack;}
     public String reason() { return reason; }
     public boolean finished() { return !result.equals("*"); }
@@ -34,7 +37,7 @@ public final class LocalGame {
         this.mode = mode; this.level = level; this.human = human; this.minutes = minutes;
         Board initial = new Board();
         board.loadFromFen(initial.getFen());
-        history.clear(); result = "*"; reason = "";
+        history.clear(); result = "*"; reason = ""; started=java.time.Instant.now().toString();
         whiteMs = blackMs = minutes * 60000L;
         previous = 0;
     }
@@ -101,8 +104,8 @@ public final class LocalGame {
         MoveList moves = new MoveList();
         for (Ply p : history) moves.add(p.move);
         String body = moves.toSanWithMoveNumbers();
-        String w=mode==Mode.ONLINE?onlineWhite:mode==Mode.BOT&&human==Side.BLACK?botName:"White player";
-        String b=mode==Mode.ONLINE?onlineBlack:mode==Mode.BOT&&human==Side.WHITE?botName:"Black player";
-        return "[Event \"ChessMC game\"]\n[White \""+w+"\"]\n[Black \""+b+"\"]\n[Result \""+result+"\"]\n\n"+body+" "+result+"\n";
+        String w=mode==Mode.ONLINE?onlineWhite:mode==Mode.BOT&&human==Side.BLACK?botName:mode==Mode.BOT?localName:"White player";
+        String b=mode==Mode.ONLINE?onlineBlack:mode==Mode.BOT&&human==Side.WHITE?botName:mode==Mode.BOT?localName:"Black player";
+        return "[Event \"ChessMC game\"]\n[Date \""+started.substring(0,10).replace('-','.')+"\"]\n[UTCStart \""+started+"\"]\n[TimeControl \""+(minutes==0?"-":minutes*60+"")+"\"]\n[White \""+w+"\"]\n[Black \""+b+"\"]\n[Result \""+result+"\"]\n\n"+body+" "+result+"\n";
     }
 }

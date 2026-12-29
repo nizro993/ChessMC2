@@ -111,16 +111,60 @@ public final class ChessEngine {
             }
         }
         MoveCategory category=MoveClassifier.classify(forced,book,sacrifice,critical,bestScore,actual,bestExpected,actualExpected,topMove);
-        String ru=board.isMated()?"Мат. ":board.isKingAttacked()?"Шах. ":captured!=Piece.NONE?"Взятие фигуры. ":move.getPromotion()!=Piece.NONE?"Превращение пешки. ":
-                moved.name().endsWith("KING")&&Math.abs(move.getTo().ordinal()-move.getFrom().ordinal())==2?"Рокировка. ":"";
-        String en=board.isMated()?"Checkmate. ":board.isKingAttacked()?"Check. ":captured!=Piece.NONE?"Capture. ":move.getPromotion()!=Piece.NONE?"Promotion. ":
-                moved.name().endsWith("KING")&&Math.abs(move.getTo().ordinal()-move.getFrom().ordinal())==2?"Castling. ":"";
-        double lost=Math.max(0,bestExpected-actualExpected);
-        ru+=category.meaning+" "+String.format(java.util.Locale.ROOT,"Ожидаемые очки: %.2f → %.2f (потеря %.2f).",bestExpected,actualExpected,lost);
-        en+=category.label+" (independent estimate). "+String.format(java.util.Locale.ROOT,"Expected points %.2f → %.2f (loss %.2f).",bestExpected,actualExpected,lost);
-        if(category==MoveCategory.MISSED_WIN&&bestScore>=99000)ru+=" Движок нашёл форсированный мат.";
-        if(!topMove){ru+=" Лучше "+best+".";en+=" Preferred move: "+best+".";}
+        String ru=describe(fen,move,true),en=describe(fen,move,false);
+        if(category==MoveCategory.BRILLIANT){ru+=" Возможная выгодная жертва.";en+=" Possible sound sacrifice.";}
+        else if(category==MoveCategory.GREAT){ru+=" Другие ходы заметно слабее.";en+=" Other moves are much weaker.";}
+        else if(category==MoveCategory.FORCED){ru+=" Единственный легальный ход.";en+=" Only legal move.";}
+        else if(category==MoveCategory.BOOK){ru+=" Известный дебютный ход.";en+=" An opening-book move.";}
+        else if(category==MoveCategory.MISSED_WIN&&bestScore>=99000){ru+=" Упущен найденный мат.";en+=" Missed a forced mate.";}
+        if(!topMove&&bestExpected-actualExpected>.025){
+            Board before=new Board();before.loadFromFen(fen);
+            var alternative=before.legalMoves().stream().filter(m->m.toString().equalsIgnoreCase(best)).findFirst();
+            if(alternative.isPresent()){
+                Move better=alternative.get();String san=notation(fen,better);
+                ru+=" Лучше "+san+": "+describe(fen,better,true);
+                en+=" Better: "+san+". "+describe(fen,better,false);
+            }
+        }
         return new Review(played,best,actual,bestScore,loss,category,depth,source,ru,en,actualExpected,bestExpected,pv);
+    }
+    private static String notation(String fen,Move move){
+        try{var list=new com.github.bhlangonijr.chesslib.move.MoveList(fen);list.add(move);return list.toSanArray()[0];}
+        catch(RuntimeException e){return move.toString();}
+    }
+    private static String pieceName(Piece p,boolean ru){
+        String name=p.name();
+        if(name.endsWith("PAWN"))return ru?"пешку":"pawn";
+        if(name.endsWith("KNIGHT"))return ru?"коня":"knight";
+        if(name.endsWith("BISHOP"))return ru?"слона":"bishop";
+        if(name.endsWith("ROOK"))return ru?"ладью":"rook";
+        if(name.endsWith("QUEEN"))return ru?"ферзя":"queen";
+        return ru?"короля":"king";
+    }
+    private static String describe(String fen,Move m,boolean ru){
+        Board b=new Board();b.loadFromFen(fen);
+        Piece moved=b.getPiece(m.getFrom()),captured=b.getPiece(m.getTo());
+        String to=m.getTo().name().toLowerCase(java.util.Locale.ROOT);
+        boolean pawn=moved.name().endsWith("PAWN"),castle=moved.name().endsWith("KING")&&Math.abs(m.getTo().ordinal()-m.getFrom().ordinal())==2;
+        if(pawn&&captured==Piece.NONE&&m.getFrom().ordinal()%8!=m.getTo().ordinal()%8)
+            captured=b.getSideToMove()==Side.WHITE?Piece.BLACK_PAWN:Piece.WHITE_PAWN;
+        b.doMove(m);
+        if(b.isMated())return ru?"Ставит мат.":"Gives checkmate.";
+        String text;
+        if(m.getPromotion()!=Piece.NONE)text=ru?"Превращает пешку в "+pieceName(m.getPromotion(),true)+".":"Promotes to a "+pieceName(m.getPromotion(),false)+".";
+        else if(captured!=Piece.NONE)text=ru?"Берёт "+pieceName(captured,true)+" на "+to+".":"Captures a "+pieceName(captured,false)+" on "+to+".";
+        else if(castle)text=ru?"Рокировка: король в укрытии, ладья выходит.":"Castles, moving king and rook.";
+        else if(pawn&&"d4 e4 d5 e5".contains(to))text=ru?"Занимает центр пешкой.":"Occupies the centre with a pawn.";
+        else if((moved.name().endsWith("KNIGHT")||moved.name().endsWith("BISHOP")) &&
+                (m.getFrom().ordinal()/8==0||m.getFrom().ordinal()/8==7))
+            text=ru?"Развивает "+pieceName(moved,true)+" на "+to+".":"Develops a "+pieceName(moved,false)+" to "+to+".";
+        else text=ru?"Переводит "+pieceName(moved,true)+" на "+to+".":"Moves the "+pieceName(moved,false)+" to "+to+".";
+        if(b.isKingAttacked())return text+(ru?" Даёт шах.":" Gives check.");
+        if(!castle&&value(moved)>=300){
+            var attack=b.legalMoves().stream().filter(v->v.getTo()==m.getTo()).findFirst();
+            if(attack.isPresent())text+=ru?" Соперник может взять эту фигуру.":" Opponent can capture that piece.";
+        }
+        return text;
     }
     private List<RatedMove> root(Board b, int depth) {
         var rated = new ArrayList<RatedMove>();

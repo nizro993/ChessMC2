@@ -134,3 +134,10 @@ tasks.register('positionLineSmokeTest', JavaExec) {
     mainClass = 'dev.chessmc.client.chess.PositionLineSmokeTest'
 }
 tasks.named('check') { dependsOn 'positionLineSmokeTest' }
+
+tasks.register('reviewUiSmokeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.chessmc.client.chess.ReviewUiSmokeTest'
+}
+tasks.named('check') { dependsOn 'reviewUiSmokeTest' }
