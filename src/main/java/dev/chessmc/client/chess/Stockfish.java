@@ -14,11 +14,12 @@ public final class Stockfish {
     public static void configure(String path){executable=path==null?"":path.strip();}
     public static void configureAnalysis(AnalysisOptions a){options=Objects.requireNonNull(a);}
     public static boolean available(){return !executable.isBlank();}
+    static String cacheKey(){return executable+"|"+options;}
     record Evaluation(String best,int score,int depth,double expected,List<String> pv){}
     private final BlockingQueue<String> lines=new LinkedBlockingQueue<>(8192);
     private final Process process;
     private final BufferedWriter writer;
-    private Stockfish() throws IOException{
+    Stockfish() throws IOException{
         Path file=Path.of(executable).toAbsolutePath().normalize();
         if(!Files.isRegularFile(file)||!Files.isExecutable(file))throw new IOException("Invalid Stockfish executable");
         process=new ProcessBuilder(file.toString()).redirectErrorStream(true).start();
@@ -97,39 +98,33 @@ public final class Stockfish {
                 rounds.computeIfAbsent(p.getValue().depth,k->new HashMap<>()).put(p.getKey(),p.getValue());
         }
     }
-    private void init()throws Exception{
+    void init()throws Exception{
         send("uci");waitFor("uciok");send("setoption name Threads value 1");send("setoption name Hash value 64");
         send("setoption name UCI_ShowWDL value true");send("isready");waitFor("readyok");
     }
-    private void close(){process.destroyForcibly();try{writer.close();}catch(IOException ignored){}}
-    static ChessEngine.Review review(String fen,String played)throws Exception{
-        var settings=options;return review(fen,played,settings);
+    void close(){process.destroyForcibly();try{writer.close();}catch(IOException ignored){}}
+    ChessEngine.Review reviewPosition(String fen,String played)throws Exception{
+        var settings=options;int millis=settings.strength().millis,depth=settings.strength().depth;
+        List<Evaluation> lines=search(fen,null,depth,millis,settings.multiPv());
+        Evaluation best=lines.getFirst();
+        Evaluation actual=lines.stream().filter(e->e.best.equalsIgnoreCase(played)).findFirst().orElse(null);
+        if(actual==null)actual=search(fen,played,Math.max(1,best.depth),millis,1).getFirst();
+        // Compare using the same centipawn model at both roots: raw WDL saturates in won/lost games.
+        double be=MoveClassifier.expected(best.score),ae=MoveClassifier.expected(actual.score);
+        double runner=lines.size()>1?MoveClassifier.expected(lines.get(1).score):be;
+        // A deeper forced search may find a better score than the shallow MultiPV root. Do not punish it.
+        if(ae>be){best=actual;be=ae;}
+        return ChessEngine.makeReview(fen,played,best.best,actual.score,best.score,Math.min(best.depth,actual.depth),"Stockfish",
+                ae,be,runner,best.pv);
     }
-    static ChessEngine.Review review(String fen,String played,AnalysisOptions settings)throws Exception{
+    static Evaluation position(String fen)throws Exception{
         Stockfish engine=new Stockfish();
-        try{
-            engine.init();int millis=settings.strength().millis,depth=settings.strength().depth;
-            List<Evaluation> lines=engine.search(fen,null,depth,millis,settings.multiPv());
-            Evaluation best=lines.getFirst();
-            Evaluation actual=lines.stream().filter(e->e.best.equalsIgnoreCase(played)).findFirst().orElse(null);
-            if(actual==null)actual=engine.search(fen,played,Math.max(1,best.depth),millis,1).getFirst();
-            double runner=best.expected;
-            if(lines.size()>1)runner=lines.get(1).expected;
-            else if(best.best.equalsIgnoreCase(played)){
-                Board b=new Board();b.loadFromFen(fen);
-                String alternatives=String.join(" ",b.legalMoves().stream().map(Object::toString).filter(m->!m.equalsIgnoreCase(best.best)).toList());
-                if(!alternatives.isBlank()){
-                    Evaluation second=engine.search(fen,alternatives,best.depth,Math.min(2000,millis),1).getFirst();
-                    if(second.depth>=Math.min(8,best.depth))runner=second.expected;
-                }
-            }
-            return ChessEngine.makeReview(fen,played,best.best,actual.score,best.score,Math.min(best.depth,actual.depth),"Stockfish",
-                    actual.expected,best.expected,runner,best.pv);
-        }finally{engine.close();}
+        try{engine.init();return engine.search(fen,null,Math.min(19,options.strength().depth),Math.min(1100,options.strength().millis),1).getFirst();}
+        finally{engine.close();}
     }
-    static String choose(String fen)throws Exception{
+    static String choose(String fen,int elo)throws Exception{
         Stockfish engine=new Stockfish();
-        try{engine.init();return engine.search(fen,null,15,700,1).getFirst().best;}
+        try{engine.init();engine.send("setoption name UCI_LimitStrength value true");engine.send("setoption name UCI_Elo value "+elo);return engine.search(fen,null,15,700,1).getFirst().best;}
         finally{engine.close();}
     }
 }

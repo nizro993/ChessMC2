@@ -32,6 +32,14 @@ public final class PositionLineSmokeTest {
         check(line.play(san(line.board().getFen(),"d4")),"Branch after rewind");
         check(line.moves().size()==1,"Removed abandoned continuation only");
         check(game.board.getFen().equals(original)&&game.history().equals(source),"Source unchanged");
-        System.out.println("ChessMC position history and variation smoke test passed.");
+        String stalemate="k7/8/1QK5/8/8/8/8/8 b - - 0 1";
+        var draw=new PositionLine(stalemate);
+        check(draw.board().isStaleMate(),"Stalemate position");
+        var drawEval=ChessEngine.position(stalemate);
+        check(drawEval.whiteCp()==0&&drawEval.best().isEmpty(),"Stalemate evaluation");
+        String mate="k7/1Q6/2K5/8/8/8/8/8 b - - 0 1";
+        check(new PositionLine(mate).board().isMated(),"Mated king");
+        check(ChessEngine.position(mate).whiteCp()>=99000,"Terminal mate evaluation");
+        System.out.println("ChessMC position history, terminal evaluations and variation smoke test passed.");
     }
 }

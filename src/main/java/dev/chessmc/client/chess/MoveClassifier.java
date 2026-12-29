@@ -14,16 +14,20 @@ public final class MoveClassifier {
         double lost=Math.max(0,bestExpected-playedExpected);
         if(forced)return MoveCategory.FORCED;
         if(book)return MoveCategory.BOOK;
+        if(playedCp>=99000&&bestCp>=99000)return MoveCategory.BEST;
+        if(topMove&&!sacrifice&&!critical)return MoveCategory.BEST;
         if((bestCp>=99000&&playedCp<99000&&playedExpected<.96)
                 ||(bestExpected>=.90&&playedExpected<.66&&lost>=.22))return MoveCategory.MISSED_WIN;
-        if(sacrifice&&lost<=.025&&playedExpected>=.44)return MoveCategory.BRILLIANT;
-        if(critical&&lost<=.025)return MoveCategory.GREAT;
+        if(sacrifice&&lost<=.04&&playedExpected>=.40)return MoveCategory.BRILLIANT;
+        if(critical&&lost<=.035)return MoveCategory.GREAT;
         if(bestExpected>=.72&&playedExpected<=.54&&lost>=.17)return MoveCategory.MISS;
-        if(topMove||lost<=.005)return MoveCategory.BEST;
-        if(lost<=.02)return MoveCategory.EXCELLENT;
-        if(lost<=.05)return MoveCategory.GOOD;
-        if(lost<=.10)return MoveCategory.INACCURACY;
-        if(lost<=.20)return MoveCategory.MISTAKE;
+        if(topMove||(lost<=.008&&bestCp-playedCp<=35))return MoveCategory.BEST;
+        if(bestCp<=-99000&&playedCp<=-99000)return MoveCategory.GOOD;
+        if(bestCp>=800&&playedCp>=800&&lost<=.025)return MoveCategory.EXCELLENT;
+        if(lost<=.025)return MoveCategory.EXCELLENT;
+        if(lost<=.055&&bestCp-playedCp<=150)return MoveCategory.GOOD;
+        if(lost<=.11&&bestCp-playedCp<=300)return MoveCategory.INACCURACY;
+        if(lost<=.20&&bestCp-playedCp<=650)return MoveCategory.MISTAKE;
         return MoveCategory.BLUNDER;
     }
 }

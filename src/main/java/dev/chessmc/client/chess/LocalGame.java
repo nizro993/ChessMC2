@@ -13,21 +13,23 @@ public final class LocalGame {
     public record Ply(String before, Move move, String after, long whiteMillis, long blackMillis) {}
     public final Board board = new Board();
     private final ArrayList<Ply> history = new ArrayList<>();
+    private List<Ply> historySnapshot=List.of();
+    private long revision;
+    public long revision(){return revision;}
+    private void changed(){revision++;historySnapshot=List.copyOf(history);}
+    public String localName="Player";
     public Mode mode = Mode.BOT;
     public ChessEngine.Level level = ChessEngine.Level.MEDIUM;
     public Side human = Side.WHITE;
     public int minutes = 5;
     public String botName = "ChessMC Bot";
-    public String localName="Player";
     private String onlineWhite="White",onlineBlack="Black";
     private long whiteMs = 300000, blackMs = 300000, previous = 0;
     private String result = "*";
     private String reason = "";
-    private String started=java.time.Instant.now().toString();
 
-    public List<Ply> history() { return List.copyOf(history); }
+    public List<Ply> history() { return historySnapshot; }
     public String result() { return result; }
-    public String started(){return started;}
     public String onlineName(Side side){return side==Side.WHITE?onlineWhite:onlineBlack;}
     public String reason() { return reason; }
     public boolean finished() { return !result.equals("*"); }
@@ -37,7 +39,7 @@ public final class LocalGame {
         this.mode = mode; this.level = level; this.human = human; this.minutes = minutes;
         Board initial = new Board();
         board.loadFromFen(initial.getFen());
-        history.clear(); result = "*"; reason = ""; started=java.time.Instant.now().toString();
+        history.clear(); result = "*"; reason = "";changed();
         whiteMs = blackMs = minutes * 60000L;
         previous = 0;
     }
@@ -62,7 +64,7 @@ public final class LocalGame {
         String before = board.getFen();
         long w = whiteMs, b = blackMs;
         if (!board.doMove(move)) return false;
-        history.add(new Ply(before, move, board.getFen(), w, b));
+        history.add(new Ply(before, move, board.getFen(), w, b));changed();
         if (board.isMated()) finish(board.getSideToMove()==Side.WHITE ? "0-1":"1-0", "Мат");
         else if (board.isStaleMate()) finish("1/2-1/2", "Пат");
         else if (board.isDraw()) finish("1/2-1/2", "Ничья");
@@ -78,10 +80,10 @@ public final class LocalGame {
             String uci=s.moves().get(i);
             Move m=board.legalMoves().stream().filter(v->v.toString().equalsIgnoreCase(uci)).findFirst().orElseThrow();
             String before=board.getFen();board.doMove(m);
-            history.add(new Ply(before,m,board.getFen(),0,0));
+            history.add(new Ply(before,m,board.getFen(),0,0));changed();
         }
         onlineWhite=s.white();onlineBlack=s.black();
-        human=side;minutes=s.minutes();whiteMs=s.whiteMs();blackMs=s.blackMs();result=s.result();reason=s.reason();
+        human=side;minutes=s.minutes();whiteMs=s.whiteMs();blackMs=s.blackMs();if(!result.equals(s.result())||!reason.equals(s.reason())){result=s.result();reason=s.reason();changed();}
     }
     public void resign() {
         if (!finished() && mode != Mode.ONLINE) {
@@ -90,7 +92,7 @@ public final class LocalGame {
         }
     }
     public void draw() { if (!finished() && mode == Mode.FRIEND) finish("1/2-1/2", "Ничья по соглашению"); }
-    public void finish(String result, String reason) { this.result = result; this.reason = reason; stopClock(); }
+    public void finish(String result, String reason) { this.result = result; this.reason = reason; changed();stopClock(); }
     public void undo() {
         if (history.isEmpty() || mode!=Mode.BOT) return;
         int count = mode == Mode.BOT && board.getSideToMove() == human ? 2 : 1;
@@ -98,7 +100,7 @@ public final class LocalGame {
             Ply last = history.removeLast();
             board.undoMove(); whiteMs = last.whiteMillis; blackMs = last.blackMillis;
         }
-        result = "*"; reason = ""; stopClock();
+        result = "*"; reason = "";changed();stopClock();
     }
     public String pgn() {
         MoveList moves = new MoveList();
@@ -106,6 +108,6 @@ public final class LocalGame {
         String body = moves.toSanWithMoveNumbers();
         String w=mode==Mode.ONLINE?onlineWhite:mode==Mode.BOT&&human==Side.BLACK?botName:mode==Mode.BOT?localName:"White player";
         String b=mode==Mode.ONLINE?onlineBlack:mode==Mode.BOT&&human==Side.WHITE?botName:mode==Mode.BOT?localName:"Black player";
-        return "[Event \"ChessMC game\"]\n[Date \""+started.substring(0,10).replace('-','.')+"\"]\n[UTCStart \""+started+"\"]\n[TimeControl \""+(minutes==0?"-":minutes*60+"")+"\"]\n[White \""+w+"\"]\n[Black \""+b+"\"]\n[Result \""+result+"\"]\n\n"+body+" "+result+"\n";
+        return "[Event \"ChessMC game\"]\n[White \""+w+"\"]\n[Black \""+b+"\"]\n[Result \""+result+"\"]\n[TimeControl \""+(minutes>0?minutes*60+"+0":"-")+"\"]\n[ChessMCMode \""+mode+"\"]\n[ChessMCHuman \""+(mode==Mode.FRIEND?"BOTH":human.name())+"\"]\n\n"+body+" "+result+"\n";
     }
 }

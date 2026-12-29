@@ -11,7 +11,7 @@ public record AnalysisOptions(Strength strength,int multiPv){
     public AnalysisOptions{
         if(strength==null||(multiPv!=1&&multiPv!=3&&multiPv!=5))throw new IllegalArgumentException("Invalid analysis options");
     }
-    public static AnalysisOptions defaults(){return new AnalysisOptions(Strength.STANDARD,3);}
+    public static AnalysisOptions defaults(){return new AnalysisOptions(Strength.FAST,3);}
     public AnalysisOptions nextStrength(){return new AnalysisOptions(strength.next(),multiPv);}
     public AnalysisOptions nextMultiPv(){return new AnalysisOptions(strength,multiPv==5?1:multiPv+2);}
 }

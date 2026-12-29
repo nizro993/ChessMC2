@@ -30,7 +30,7 @@ public final class ThemeConfig {
                 color(p,"highlight",a.highlight()),color(p,"arrow",a.arrow()),Boolean.parseBoolean(p.getProperty("coordinates","true")),
                 Boolean.parseBoolean(p.getProperty("legalDots","true")),scale);
         int mp=number(p,"multiPv",3);if(mp!=1&&mp!=3&&mp!=5)mp=3;
-        analysis=new AnalysisOptions(option(AnalysisOptions.Strength.class,p.getProperty("analysisStrength"),AnalysisOptions.Strength.STANDARD),mp);
+        analysis=new AnalysisOptions(option(AnalysisOptions.Strength.class,p.getProperty("analysisStrength"),AnalysisOptions.Strength.FAST),mp);
         badge=Boolean.parseBoolean(p.getProperty("analysisBadge","true"));bestArrow=Boolean.parseBoolean(p.getProperty("bestArrow","true"));
         evalBar=Boolean.parseBoolean(p.getProperty("evalBar","true"));russian=Boolean.parseBoolean(p.getProperty("russian","true"));
         publicUsername=p.getProperty("publicUsername","");enginePath=p.getProperty("stockfish","");

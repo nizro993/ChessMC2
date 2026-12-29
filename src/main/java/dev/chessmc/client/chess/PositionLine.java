@@ -12,17 +12,19 @@ public final class PositionLine {
     private final Board board = new Board();
     private final ArrayList<LocalGame.Ply> moves = new ArrayList<>();
     private int cursor;
+    private List<LocalGame.Ply> snapshot=List.of();
 
     public PositionLine(String fen) {
         initialFen=fen;
         board.loadFromFen(fen);
     }
     public Board board(){return board;}
-    public List<LocalGame.Ply> moves(){return List.copyOf(moves);}
+    public List<LocalGame.Ply> moves(){return snapshot;}
     public int cursor(){return cursor;}
     public void seek(int ply){
         cursor=Math.max(0,Math.min(ply,moves.size()));
-        board.loadFromFen(fenAt(moves,initialFen,cursor));
+        board.loadFromFen(initialFen);
+        for(int i=0;i<cursor;i++)board.doMove(moves.get(i).move());
     }
     public boolean play(Move move){
         if(!board.legalMoves().contains(move))return false;
@@ -30,7 +32,7 @@ public final class PositionLine {
         if(!board.doMove(move))return false;
         while(moves.size()>cursor)moves.removeLast();
         moves.add(new LocalGame.Ply(before,move,board.getFen(),0,0));
-        cursor++;
+        cursor++;snapshot=List.copyOf(moves);
         return true;
     }
     public static String fenAt(List<LocalGame.Ply> history,String initial,int ply){

@@ -135,9 +135,10 @@ tasks.register('positionLineSmokeTest', JavaExec) {
 }
 tasks.named('check') { dependsOn 'positionLineSmokeTest' }
 
-tasks.register('reviewUiSmokeTest', JavaExec) {
+// Verify per-side accuracy calculations and partial-review behaviour.
+tasks.register('accuracySmokeTest', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.chessmc.client.chess.ReviewUiSmokeTest'
+    mainClass = 'dev.chessmc.client.chess.ChessAccuracySmokeTest'
 }
-tasks.named('check') { dependsOn 'reviewUiSmokeTest' }
+tasks.named('check') { dependsOn 'accuracySmokeTest' }
