@@ -20,8 +20,8 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class ChessHubScreen extends Screen {
-    private enum Tab { HOME, PLAY, SETUP, ONLINE, PROFILE, REVIEW, ENGINE, APPEARANCE }
-    private static final int BG=0xFF101923, PANEL=0xFF1C2B38, WHITE=0xFFF2F5F8, MUTED=0xFFAFBFCD, ACCENT=0xFFF0B76E;
+    private enum Tab { HOME, PLAY, SETUP, ONLINE, PROFILE, REVIEW, ENGINE, APPEARANCE, PRACTICE }
+    private static final int BG=0xFF202225, PANEL=0xFF2B2E31, WHITE=0xFFF0F0EF, MUTED=0xFFB6B9B9, ACCENT=0xFFB5CD9D;
     private static final ExecutorService WORK = Executors.newFixedThreadPool(3, runnable -> {
         Thread t = new Thread(runnable,"ChessMC worker"); t.setDaemon(true); return t;
     });
@@ -42,13 +42,21 @@ public final class ChessHubScreen extends Screen {
     private ChessEngine.Review liveResult;
     private TextFieldWidget relayField,inviteField,engineField;
     private String relayDraft=ThemeConfig.relayAddress(),inviteDraft="";
-    private boolean openedOnline=false;
+    private boolean openedOnline=false,newOnlineAfterLeave=false;
     private String presenceUiSignature="";
     private int onlineMinutes=5;
     private int rosterIndex=0,inviteIndex=0;
     private boolean incomingView=false;
     private int onlinePly=-1;
-    private String onlinePhase="";
+    private String onlinePhase="",onlineToken="",onlineOptions="";
+    private int viewPly=-1; // -1 follows the current game; any other value is read-only.
+    private final Board historyBoard=new Board();
+    private String historyFen="";
+    private PositionLine variation;
+    private Tab variationReturn=Tab.PLAY;
+    private boolean practiceFlip=false;
+    private List<LocalGame.Ply> notationSource=List.of();
+    private String[] notation=new String[0];
     private List<Move> promotion=List.of();
     private boolean flipped;
     private LocalGame.Mode nextMode;
@@ -85,7 +93,7 @@ public final class ChessHubScreen extends Screen {
         nextMode=game.mode==LocalGame.Mode.ONLINE?LocalGame.Mode.BOT:game.mode; nextLevel=game.level; nextSide=game.human; nextMinutes=game.minutes;
         flipped=game.mode!=LocalGame.Mode.FRIEND && game.human==Side.BLACK;
         if(ONLINE.state()!=null&&game.mode!=LocalGame.Mode.ONLINE)tab=Tab.ONLINE;
-        if(ONLINE.state()!=null&&game.mode==LocalGame.Mode.ONLINE){tab=Tab.PLAY;openedOnline=true;onlinePhase="playing";onlinePly=game.history().size();}
+        if(ONLINE.state()!=null&&game.mode==LocalGame.Mode.ONLINE){tab=Tab.PLAY;openedOnline=true;onlinePhase="playing";onlinePly=game.history().size();onlineToken=ONLINE.state().token();onlineOptions=onlineOptions(ONLINE.state());}
     }
     @Override protected void init() {
         username=null;relayField=null;inviteField=null;engineField=null;
@@ -100,6 +108,7 @@ public final class ChessHubScreen extends Screen {
             case ENGINE -> engineButtons();
             case REVIEW -> reviewButtons();
             case APPEARANCE -> appearanceButtons();
+            case PRACTICE -> practiceButtons();
         }
         presenceUiSignature = presenceSignature();
     }
@@ -125,56 +134,135 @@ public final class ChessHubScreen extends Screen {
     }
     private void switchTo(Tab t) {
         if(username!=null) usernameDraft=username.getText();
-        game.stopClock(); selected=null; promotion=List.of();
+        game.stopClock(); selected=null; promotion=List.of();arrows.clear();rightStart=null;
         if(t!=Tab.PLAY){premoveFrom=premoveTo=null;cancelLive();}
         if(t!=Tab.APPEARANCE)customColors=false;
         tab=t; message=""; refresh();
     }
     private void layoutBoard() {
-        // Keep the layout usable at high Minecraft GUI scale (e.g. 320x240).
-        int right=Math.max(112,Math.min(220,width/3));
-        cell=Math.max(11,Math.min(49,Math.min((width-right-40)/8,(height-84)/8)));
-        bx=Math.max(19,(width-(cell*8+right+20))/2); by=60;
+        int right=Math.max(132,Math.min(300,width*35/100));
+        boolean gameView=tab==Tab.PLAY||tab==Tab.PRACTICE;
+        cell=Math.max(8,Math.min(100,Math.min((width-right-36)/8,(height-(gameView?110:84))/8)));
+        bx=Math.max(14,(width-(cell*8+right+14))/2); by=gameView?62:60;
         panelX=bx+cell*8+14; panelW=Math.max(90,width-panelX-12);
     }
-    private void homeButtons() { /* Home cards are custom-rendered and handled in mouseClicked. */ }
-    private void startQuickGame() {
-        if(ONLINE.state()!=null||ONLINE.busy()){message="Сначала выйди из сетевой партии.";return;}
-        cancelBot();cancelLive();cancelAnalysis();arrows.clear();premoveFrom=premoveTo=null;
-        game.start(LocalGame.Mode.BOT,ChessEngine.Level.MEDIUM,Side.WHITE,5);game.botName="ChessMC";
-        flipped=false;live=false;switchTo(Tab.PLAY);
+    private void homeButtons() {
+        int w=Math.min(252,width-28),x=(width-w)/2,y=Math.max(56,(height-158)/2),half=(w-4)/2;
+        button("Играть онлайн",x,y,w,()->switchTo(Tab.ONLINE));
+        button("Вдвоём на одном ПК",x,y+23,w,()->openSetup(LocalGame.Mode.FRIEND));
+        button("Играть с ботом",x,y+46,w,()->openSetup(LocalGame.Mode.BOT));
+        button("Разбор и партии",x,y+69,w,()->switchTo(Tab.REVIEW));
+        button("Оформление",x,y+92,half,()->switchTo(Tab.APPEARANCE));
+        button("Движок",x+half+4,y+92,half,()->switchTo(Tab.ENGINE));
+        button("Профиль",x,y+115,w,()->switchTo(Tab.PROFILE));
+        if(height>=245)button("Текущая партия",x,y+138,w,()->switchTo(Tab.PLAY));
     }
-
-    private void playButtons() {
-        int y=by+86, w=panelW;
-        if(height<260)y=by+74;
-        if(!promotion.isEmpty()) {
-            y=by+66;
-            for(int i=0;i<promotion.size();i++) {
-                Move m=promotion.get(i);
-                button(promotionName(m),panelX,y+i*21,w,()->{play(m);promotion=List.of();refresh();});
-            }
+    private void openSetup(LocalGame.Mode mode){
+        nextMode=mode;switchTo(Tab.SETUP);
+    }
+    private void newLocalGame(LocalGame.Mode mode,ChessEngine.Level level,Side side,int minutes,String name){
+        if(ONLINE.state()!=null||ONLINE.busy()){message="Сначала выйди из сетевой партии.";return;}
+        if(game.finished())GameArchive.store(game);
+        cancelBot();cancelLive();cancelAnalysis();arrows.clear();premoveFrom=premoveTo=null;
+        game.start(mode,level,side,minutes);game.botName=name;
+        viewPly=-1;flipped=mode==LocalGame.Mode.BOT&&side==Side.BLACK;live=false;switchTo(Tab.PLAY);
+    }
+    private int controlY(){return Math.max(by+50,height-(tab==Tab.PLAY&&game.finished()?110:88));}
+    private int currentViewPly(){
+        int n=game.history().size();return viewPly<0?n:Math.min(viewPly,n);
+    }
+    private void seekGame(int ply){
+        int n=game.history().size();viewPly=ply>=n?-1:Math.max(0,ply);
+        selected=null;promotion=List.of();premoveFrom=premoveTo=null;arrows.clear();rightStart=null;refresh();
+    }
+    private void seekPractice(int ply){
+        if(variation==null)return;
+        variation.seek(ply);selected=null;promotion=List.of();arrows.clear();rightStart=null;refresh();
+    }
+    private void timelineButtons(int count,int at,java.util.function.IntConsumer seek){
+        int y=controlY(),w=panelW;
+        String[] labels={"|<","<",">",">|"};
+        int[] destinations={0,Math.max(0,at-1),Math.min(count,at+1),count};
+        for(int i=0;i<4;i++){
+            int x=panelX+i*w/4, ww=(i+1)*w/4-i*w/4-2, dest=destinations[i];
+            button(labels[i],x,y,ww,()->seek.accept(dest));
+        }
+    }
+    private boolean onlineInProgress(){
+        var st=ONLINE.state();
+        return st!=null&&(st.phase().equals("waiting")||"*".equals(st.result()))||game.mode==LocalGame.Mode.ONLINE&&!game.finished();
+    }
+    private void startVariation(String fen,Tab back,boolean flip){
+        if(onlineInProgress()){message="Варианты доступны после сетевой партии.";return;}
+        if(back==Tab.PLAY&&!game.finished()){message="Заверши партию перед продолжением позиции.";return;}
+        variation=new PositionLine(fen);variationReturn=back;practiceFlip=flip;
+        cancelAnalysis();switchTo(Tab.PRACTICE);
+    }
+    private void continueGamePosition(){
+        var history=game.history();
+        startVariation(PositionLine.fenAt(history,game.board.getFen(),currentViewPly()),Tab.PLAY,flipped);
+    }
+    private void rematch(){
+        if(!game.finished())return;
+        GameArchive.store(game);
+        if(game.mode==LocalGame.Mode.ONLINE){
+            var st=ONLINE.state();
+            if(st==null){message="Соперник больше не в этой комнате.";return;}
+            ONLINE.action("sent".equals(st.rematch())?"cancel_rematch":"rematch");
+            message="sent".equals(st.rematch())?"Отменяю запрос…":"Запрос реванша…";
             return;
         }
-        int line=height<250?20:22;
-        button("Перевернуть",panelX,y,w,()->{flipped=!flipped;selected=null;});
-        if(!game.finished()) {
-            if(game.mode==LocalGame.Mode.ONLINE){
-                button("Сдаться / выйти",panelX,y+line,w,()->{ONLINE.leave();});
-                button("Снять премув",panelX,y+line*2,w,()->{premoveFrom=premoveTo=null;selected=null;});
-            }else{
-                button("Отмена",panelX,y+line,w,()->{cancelBot();cancelLive();game.undo();selected=null;premoveFrom=premoveTo=null;message="";});
-                button("Сдаться",panelX,y+line*2,w,()->{cancelBot();game.resign();refresh();});
-                if(game.mode==LocalGame.Mode.FRIEND)
-                    button("Ничья",panelX,y+line*3,w,()->{game.draw();refresh();});
-                else if(y+line*3+20<=height-20)
-                    button(live?"Подсказки: ВКЛ":"Подсказки: ВЫКЛ",panelX,y+line*3,w,()->{live=!live;cancelLive();refresh();});
-            }
-        } else {
-            if(!game.history().isEmpty())button("Разобрать",panelX,y+line,w,()->openReview(ReviewGame.local(game)));
-            button("PGN",panelX,y+line*2,w,()->{client.keyboard.setClipboard(game.pgn());message="PGN скопирован";});
-            if(game.mode==LocalGame.Mode.ONLINE)button("Выйти из сети",panelX,y+line*3,w,ONLINE::leave);
+        newLocalGame(game.mode,game.level,game.human==Side.WHITE?Side.BLACK:Side.WHITE,game.minutes,game.botName);
+    }
+    private void newGameMenu(){
+        if(game.mode==LocalGame.Mode.ONLINE&&ONLINE.state()!=null){
+            if(!game.finished()){message="Сначала заверши сетевую партию.";return;}
+            newOnlineAfterLeave=true;ONLINE.leave();message="Закрываю завершённую комнату…";return;
         }
+        openSetup(game.mode==LocalGame.Mode.FRIEND?LocalGame.Mode.FRIEND:LocalGame.Mode.BOT);
+    }
+    private void promotionButtons(){
+        int y=by+12;
+        for(int i=0;i<promotion.size();i++){
+            Move m=promotion.get(i);
+            button(promotionName(m),panelX,y+i*22,panelW,()->{promotion=List.of();play(m);refresh();});
+        }
+    }
+    private void playButtons(){
+        int y=controlY(),w=panelW,half=(w-4)/2;
+        if(!promotion.isEmpty()){promotionButtons();return;}
+        timelineButtons(game.history().size(),currentViewPly(),this::seekGame);
+        if(game.finished()){
+            var st=ONLINE.state();
+            String rem=st==null?"none":st.rematch();
+            if(game.mode!=LocalGame.Mode.ONLINE||st!=null)
+                button("sent".equals(rem)?"Отменить реванш":"received".equals(rem)?"Принять реванш":"Реванш",panelX,y+22,w,this::rematch);
+            button("Новая",panelX,y+44,half,this::newGameMenu);
+            if(!game.history().isEmpty())button("Разбор",panelX+half+4,y+44,half,()->openReview(ReviewGame.local(game)));
+            button("Продолжить самому",panelX,y+66,w,this::continueGamePosition);
+        }else{
+            button("Сдаться",panelX,y+22,half,()->{if(game.mode==LocalGame.Mode.ONLINE)ONLINE.action("resign");else{cancelBot();game.resign();refresh();}});
+            var st=ONLINE.state();
+            if(game.mode==LocalGame.Mode.ONLINE){
+                String draw=st==null?"none":st.drawOffer();
+                button("received".equals(draw)?"Принять ничью":"sent".equals(draw)?"Ничья ждёт":"Ничья",panelX+half+4,y+22,half,()->{if(!"sent".equals(draw))ONLINE.action("draw");});
+            }else if(game.mode==LocalGame.Mode.FRIEND)button("Ничья",panelX+half+4,y+22,half,()->{game.draw();refresh();});
+            else button("Подсказки "+(live?"✓":"×"),panelX+half+4,y+22,half,()->{live=!live;cancelLive();refresh();});
+            button("Перевернуть",panelX,y+44,half,()->{flipped=!flipped;selected=null;});
+            if(game.mode==LocalGame.Mode.ONLINE&&st!=null&&"received".equals(st.drawOffer()))
+                button("Отклонить",panelX+half+4,y+44,half,()->ONLINE.action("decline_draw"));
+            else if(game.mode==LocalGame.Mode.BOT)button("Отмена",panelX+half+4,y+44,half,()->{cancelBot();cancelLive();game.undo();seekGame(game.history().size());});
+            else if(game.mode==LocalGame.Mode.ONLINE)button("Снять премув",panelX+half+4,y+44,half,()->{premoveFrom=premoveTo=null;selected=null;});
+        }
+    }
+    private void practiceButtons(){
+        if(variation==null)return;
+        if(!promotion.isEmpty()){promotionButtons();return;}
+        int y=controlY(),w=panelW,half=(w-4)/2;
+        timelineButtons(variation.moves().size(),variation.cursor(),this::seekPractice);
+        button("Перевернуть",panelX,y+22,half,()->{practiceFlip=!practiceFlip;selected=null;});
+        button("Начало",panelX+half+4,y+22,half,()->seekPractice(0));
+        button("К исходной партии",panelX,y+44,w,()->switchTo(variationReturn));
     }
     private String promotionName(Move move) {
         String n=move.getPromotion().name();
@@ -187,19 +275,15 @@ public final class ChessHubScreen extends Screen {
         int w=Math.min(260,width-32), x=(width-w)/2, y=62;
         button(nextMode==LocalGame.Mode.BOT?"Режим: против бота":"Режим: вдвоём",x,y,w,()->{
             nextMode=nextMode==LocalGame.Mode.BOT?LocalGame.Mode.FRIEND:LocalGame.Mode.BOT;refresh();});
-        button("Бот: "+BOTS[botIndex]+" • "+nextLevel.label,x,y+24,w,()->{
+        if(nextMode==LocalGame.Mode.BOT)button("Бот: "+BOTS[botIndex]+" • "+nextLevel.label,x,y+24,w,()->{
             botIndex=(botIndex+1)%BOTS.length;
             nextLevel=botIndex<=1?ChessEngine.Level.EASY:botIndex<=4?ChessEngine.Level.MEDIUM:ChessEngine.Level.HARD;refresh();});
-        button("Цвет: "+(nextSide==Side.WHITE?"белые":"чёрные"),x,y+48,w,()->{
+        if(nextMode==LocalGame.Mode.BOT)button("Цвет: "+(nextSide==Side.WHITE?"белые":"чёрные"),x,y+48,w,()->{
             nextSide=nextSide==Side.WHITE?Side.BLACK:Side.WHITE;refresh();});
-        button("Часы: "+(nextMinutes==0?"без времени":nextMinutes+" мин"),x,y+72,w,()->{
+        button("Часы: "+(nextMinutes==0?"без времени":nextMinutes+" мин"),x,nextMode==LocalGame.Mode.BOT?y+72:y+24,w,()->{
             nextMinutes=switch(nextMinutes){case 0->1;case 1->3;case 3->5;case 5->10;case 10->15;default->0;};refresh();});
-        button("Оформление доски",x,y+96,w,()->switchTo(Tab.APPEARANCE));
-        button("Начать партию",x,y+124,w,()->{
-            if(ONLINE.state()!=null||ONLINE.busy()){message="Сначала выйди из сетевой комнаты.";return;}
-            cancelBot();cancelLive();arrows.clear();premoveFrom=premoveTo=null;
-            game.start(nextMode,nextLevel,nextSide,nextMinutes);game.botName=BOTS[botIndex];
-            flipped=nextMode==LocalGame.Mode.BOT&&nextSide==Side.BLACK;switchTo(Tab.PLAY);});
+        button("Оформление доски",x,nextMode==LocalGame.Mode.BOT?y+96:y+48,w,()->switchTo(Tab.APPEARANCE));
+        button("Начать партию",x,nextMode==LocalGame.Mode.BOT?y+124:y+76,w,()->newLocalGame(nextMode,nextLevel,nextSide,nextMinutes,BOTS[botIndex]));
     }
     private TextFieldWidget field(String label,String val,int x,int y,int w,int max){
         var f=new TextFieldWidget(textRenderer,x,y,w,20,Text.literal(label));
@@ -213,15 +297,15 @@ public final class ChessHubScreen extends Screen {
         var state=ONLINE.state();
         if(state!=null){
             if(state.phase().equals("playing"))button("Открыть доску",x,116,w,()->switchTo(Tab.PLAY));
-            else button("Ожидание соперника…",x,116,w,()->{});
-            button("Покинуть партию",x,141,w,()->ONLINE.leave());
-            button("Сбросить соединение",x,166,w,()->{ONLINE.disconnect();if(game.mode==LocalGame.Mode.ONLINE)game.finish("1/2-1/2","Сессия закрыта");refresh();});
+            else button("Отменить поиск",x,116,w,ONLINE::leave);
+            if(!"*".equals(state.result()))button("Закрыть завершённую комнату",x,141,w,ONLINE::leave);
+            
             return;
         }
         var presence=ChessMCClient.PRESENCE;
         if(!presence.connected()){
             relayField=field("HTTPS-адрес общего сервера ChessMC",relayDraft,x,82,w,200);
-            button("ПОДКЛЮЧИТЬСЯ · ПОКАЗАТЬ ИГРОКОВ",x,107,w,()->{
+            button("Подключиться к списку игроков",x,107,w,()->{
                 relayDraft=relayField.getText().trim();
                 try{OnlineClient.endpoint(relayDraft);ThemeConfig.setRelayAddress(relayDraft);}
                 catch(Exception e){message="Нужен HTTPS (HTTP разрешён только для localhost)";return;}
@@ -229,7 +313,7 @@ public final class ChessHubScreen extends Screen {
                 message="Подключаюсь к игрокам…";
             });
             button("Время: "+timeName(onlineMinutes),x,132,w,this::cycleOnlineTime);
-            button("БЫСТРЫЙ ПОДБОР СОПЕРНИКА",x,157,w,()->networkStart("queue"));
+            button("Найти соперника",x,157,w,()->networkStart("queue"));
             return;
         }
         var data=presence.data();
@@ -252,9 +336,9 @@ public final class ChessHubScreen extends Screen {
             button("Отклонить",x+half+4,162,half-6,()->{presence.decline(invite);message="Вызов отклонён";});
         }else if(!incomingView&&!players.isEmpty()){
             var player=players.get(rosterIndex);
-            button("ВЫЗВАТЬ НА ДУЭЛЬ",x+6,162,w-12,()->{presence.invite(player,onlineMinutes);message="Отправляю вызов игроку "+player.name()+"…";});
+            button("Вызвать на дуэль",x+6,162,w-12,()->{presence.invite(player,onlineMinutes);message="Отправляю вызов игроку "+player.name()+"…";});
         }
-        button("БЫСТРЫЙ ПОДБОР",x,192,w,()->networkStart("queue"));
+        button("Найти соперника",x,192,w,()->networkStart("queue"));
         if(!presence.error().isBlank())message=presence.error();
     }
     private void cycleOnlineTime(){
@@ -262,13 +346,13 @@ public final class ChessHubScreen extends Screen {
     }
     private String timeName(int min){return min+" мин • "+(min==1?"Bullet":min<=5?"Blitz":"Rapid");}
     private void networkStart(String action){
-        if(ONLINE.busy())return;
+        if(ONLINE.busy()||ONLINE.state()!=null)return;
         if(relayField!=null)relayDraft=relayField.getText().trim();
         if(relayDraft.isBlank())relayDraft=ThemeConfig.relayAddress();
         try{OnlineClient.endpoint(relayDraft);ThemeConfig.setRelayAddress(relayDraft);}
         catch(Exception e){message="Нужен HTTPS (HTTP только localhost)";return;}
         ChessMCClient.PRESENCE.disconnect();
-        cancelBot();cancelLive();cancelAnalysis();live=false;openedOnline=false;onlinePly=-1;onlinePhase="";
+        cancelBot();cancelLive();cancelAnalysis();live=false;openedOnline=false;onlinePly=-1;onlinePhase="";onlineToken="";viewPly=-1;
         ONLINE.start(relayDraft,action,"",client.getSession().getUsername(),onlineMinutes);
         message=action.equals("queue")?"Ищу соперника…":"Соединение…";
     }
@@ -327,29 +411,41 @@ public final class ChessHubScreen extends Screen {
             line(c,"Подсветка",panelX,126,MUTED);line(c,"Стрелки",panelX,159,MUTED);
         }
     }
+    private String onlineOptions(Wire.State st){return st==null?"":st.rematch()+"/"+st.drawOffer();}
     private void pollOnline(){
         if(!ONLINE.tick())return;
         var st=ONLINE.state();
         if(st==null){
             if(!ONLINE.error().isBlank())message=ONLINE.error();
-            else message="Комната закрыта";
+            boolean hadSession=!onlineToken.isEmpty()||!onlinePhase.isEmpty();
+            onlineToken="";onlinePhase="";onlineOptions="";
             if(game.mode==LocalGame.Mode.ONLINE&&!game.finished())game.finish("1/2-1/2","Сессия закрыта");
-            if(tab==Tab.ONLINE||game.mode==LocalGame.Mode.ONLINE){if(tab==Tab.PLAY)switchTo(Tab.ONLINE);else refresh();}
+            if(newOnlineAfterLeave){newOnlineAfterLeave=false;switchTo(Tab.ONLINE);return;}
+            if(hadSession){
+                if(tab==Tab.PLAY&&game.finished())refresh();
+                else if(tab==Tab.ONLINE)refresh();
+            }
             return;
         }
         if(!ONLINE.error().isBlank())message=ONLINE.error();
         if(st.phase().equals("waiting")){
-            if(!onlinePhase.equals("waiting")){onlinePhase="waiting";if(tab==Tab.ONLINE)refresh();}
+            if(!onlinePhase.equals("waiting")){onlinePhase="waiting";onlineToken=st.token();if(tab==Tab.ONLINE)refresh();}
             return;
         }
         if(st.phase().equals("playing")){
-            boolean changed=onlinePly!=st.moves().size()||!onlinePhase.equals("playing");
+            boolean fresh=!st.token().equals(onlineToken)||!onlinePhase.equals("playing");
+            boolean changed=onlinePly!=st.moves().size()||fresh||!onlineOptions(st).equals(onlineOptions);
             boolean wasFinished=game.finished();
-            if(onlinePhase.isEmpty()&&game.mode!=LocalGame.Mode.ONLINE)game.start(LocalGame.Mode.ONLINE,ChessEngine.Level.MEDIUM,Side.valueOf(st.color()),st.minutes());
-            game.syncOnline(st);onlinePly=st.moves().size();onlinePhase="playing";
-            if(!openedOnline&&tab==Tab.ONLINE){openedOnline=true;flipped=game.human==Side.BLACK;switchTo(Tab.PLAY);}
+            if(fresh){
+                if(wasFinished)GameArchive.store(game);
+                cancelBot();cancelLive();cancelAnalysis();arrows.clear();premoveFrom=premoveTo=null;
+                game.start(LocalGame.Mode.ONLINE,ChessEngine.Level.MEDIUM,Side.valueOf(st.color()),st.minutes());
+                flipped=game.human==Side.BLACK;viewPly=-1;openedOnline=true;
+            }
+            game.syncOnline(st);onlinePly=st.moves().size();onlinePhase="playing";onlineToken=st.token();onlineOptions=onlineOptions(st);
+            if(fresh){switchTo(Tab.PLAY);}
             else if(tab==Tab.PLAY&&(changed||wasFinished!=game.finished()))refresh();
-            tryPremove();
+            if(tab==Tab.PLAY)tryPremove();
         }
     }
     private void drawOnline(DrawContext c){
@@ -373,8 +469,8 @@ public final class ChessHubScreen extends Screen {
         var players=data==null?List.<Wire.PlayerView>of():data.players();
         var invites=data==null?List.<Wire.IncomingInvite>of():data.incoming();
         line(c,"В СЕТИ · "+client.getSession().getUsername(),x,59,0xFFA2DB85);
-        c.fill(x,120,x+w,187,0xFF263A48);
-        c.fill(x,120,x+2,187,incomingView?ACCENT:0xFF86C85A);
+        c.fill(x,120,x+w,187,0xFF323537);
+        c.fill(x,120,x+2,187,incomingView?ACCENT:0xFFB5CD9D);
         int count=incomingView?invites.size():players.size();
         if(count==0){
             line(c,incomingView?"Нет входящих вызовов":"Пока никого нет в сети",x+10,133,WHITE);
@@ -394,92 +490,15 @@ public final class ChessHubScreen extends Screen {
     private void drawNavigation(DrawContext c) {
         String[] labels={"Главная","Партия","Дуэль","Разбор","Профиль"};
         Tab[] tabs={Tab.HOME,Tab.PLAY,Tab.ONLINE,Tab.REVIEW,Tab.PROFILE};
-        int gap=4,navW=Math.max(1,(width-20-gap*4)/5),y=30;
+        int gap=4,navW=Math.max(1,(width-20-gap*4)/5),y=23;
+        c.fill(10,y+21,width-10,y+22,0xFF45484A);
         for(int i=0;i<labels.length;i++){
-            int x=10+i*(navW+gap);boolean active=tab==tabs[i];
-            c.fill(x,y,x+navW,y+23,active?0xFF3B5366:0xFF263746);
-            c.fill(x,y,x+navW,y+1,active?0xFFF0B76E:0xFF344B5D);
-            if(active)c.fill(x,y+21,x+navW,y+23,0xFFF0B76E);
-            c.drawCenteredTextWithShadow(textRenderer,labels[i],x+navW/2,y+7,active?0xFFFFFFFF:0xFFBAC8D3);
+            int x=10+i*(navW+gap);boolean active=tab==tabs[i]||(tab==Tab.PRACTICE&&tabs[i]==variationReturn);
+            if(active)c.fill(x,y+20,x+navW,y+22,ACCENT);
+            c.drawCenteredTextWithShadow(textRenderer,labels[i],x+navW/2,y+6,active?WHITE:MUTED);
         }
     }
-    private void homeCard(DrawContext c,int x,int y,int w,int h,int accent,String title,String subtitle,boolean primary){
-        c.fill(x,y,x+w,y+h,primary?0xFF304858:0xFF223342);
-        c.fill(x,y,x+4,y+h,accent);
-        c.fill(x+4,y+h-1,x+w,y+h,0xFF40586A);
-        c.drawTextWithShadow(textRenderer,title,x+13,y+4,0xFFF4F6F8);
-        if(subtitle!=null&&!subtitle.isBlank())c.drawTextWithShadow(textRenderer,trim(subtitle,w-24),x+13,y+16,0xFFB9C7D2);
-    }
-    private boolean inside(double mx,double my,int x,int y,int w,int h){return mx>=x&&mx<x+w&&my>=y&&my<y+h;}
-    private boolean homeActionAt(double mx,double my){
-        int contentW=Math.min(760,width-32),x=(width-contentW)/2;
-        if(width>=560&&height>=330){
-            int boardSize=Math.min(236,Math.min(height-190,(contentW-28)/2));
-            int rx=x+boardSize+28,rw=contentW-boardSize-28;
-            if(inside(mx,my,rx,106,rw,32)){startQuickGame();return true;}
-            if(inside(mx,my,rx,145,rw,32)){switchTo(Tab.ONLINE);return true;}
-            int half=(rw-8)/2;
-            if(inside(mx,my,rx,184,half,26)){switchTo(Tab.SETUP);return true;}
-            if(inside(mx,my,rx+half+8,184,rw-half-8,26)){switchTo(Tab.REVIEW);return true;}
-            if(inside(mx,my,rx,216,half,26)){switchTo(Tab.PROFILE);return true;}
-            if(inside(mx,my,rx+half+8,216,rw-half-8,26)){switchTo(Tab.ENGINE);return true;}
-            if(inside(mx,my,rx,248,rw,26)){switchTo(Tab.APPEARANCE);return true;}
-            if(game.history().size()>0&&!game.finished()&&inside(mx,my,rx,280,rw,26)){switchTo(Tab.PLAY);return true;}
-        }else{
-            int w=Math.min(500,width-32),x0=(width-w)/2,gap=8,half=(w-gap)/2,y=102;
-            if(inside(mx,my,x0,y,half,28)){startQuickGame();return true;}
-            if(inside(mx,my,x0+half+gap,y,half,28)){switchTo(Tab.SETUP);return true;}
-            if(inside(mx,my,x0,y+34,w,28)){switchTo(Tab.ONLINE);return true;}
-            if(inside(mx,my,x0,y+68,half,28)){switchTo(Tab.REVIEW);return true;}
-            if(inside(mx,my,x0+half+gap,y+68,half,28)){switchTo(Tab.PROFILE);return true;}
-            if(inside(mx,my,x0,y+102,half,28)){switchTo(Tab.ENGINE);return true;}
-            if(inside(mx,my,x0+half+gap,y+102,half,28)){switchTo(Tab.APPEARANCE);return true;}
-        }
-        return false;
-    }
-    private void drawHome(DrawContext c){
-        int contentW=Math.min(760,width-32),x=(width-contentW)/2;
-        c.fill(x,57,x+contentW,88,0xFF233545);
-        c.fill(x,57,x+4,88,ACCENT);
-        c.drawTextWithShadow(textRenderer,"ШАХМАТЫ ВНУТРИ MINECRAFT",x+14,65,WHITE);
-        c.drawTextWithShadow(textRenderer,"Играй, анализируй и вызывай друзей на дуэль",x+14,75,MUTED);
-        if(width>=560&&height>=330){
-            int boardSize=Math.min(236,Math.min(height-190,(contentW-28)/2));
-            int oldX=bx,oldY=by,oldCell=cell;
-            bx=x;by=103;cell=Math.max(8,boardSize/8);
-            c.fill(bx-5,by-5,bx+cell*8+5,by+cell*8+5,0xFF0C151E);
-            drawBoard(c,previewBoard,false,null,null,Set.of());
-            bx=oldX;by=oldY;cell=oldCell;
-            int rx=x+boardSize+28,rw=contentW-boardSize-28;
-            c.fill(rx-8,98,rx+rw+8,Math.max(280,height-32),0xFF1C2B38);
-            c.fill(rx-8,98,rx-5,Math.max(280,height-32),0xFF86C85A);
-            homeCard(c,rx,106,rw,32,0xFF86C85A,"БЫСТРАЯ ИГРА · 5 МИН","Против ChessMC",true);
-            homeCard(c,rx,145,rw,32,0xFFF0B76E,"ДУЭЛЬ С ИГРОКОМ","Вызови друга в один клик",true);
-            int half=(rw-8)/2;
-            homeCard(c,rx,184,half,26,0xFF779FC5,"НОВАЯ ПАРТИЯ","",false);
-            homeCard(c,rx+half+8,184,rw-half-8,26,0xFFCDA17D,"РАЗБОР","",false);
-            homeCard(c,rx,216,half,26,0xFF91AA84,"ПРОФИЛЬ","",false);
-            homeCard(c,rx+half+8,216,rw-half-8,26,0xFF9B88BD,"ДВИЖОК","",false);
-            homeCard(c,rx,248,rw,26,0xFF779FC5,"ОФОРМЛЕНИЕ ДОСКИ И ФИГУР","",false);
-            if(game.history().size()>0&&!game.finished())homeCard(c,rx,280,rw,26,0xFFFFB36B,"ПРОДОЛЖИТЬ ТЕКУЩУЮ ПАРТИЮ","",false);
-            if(height>360){
-                if(ChessMCClient.PRESENCE.connected()){
-                    var data=ChessMCClient.PRESENCE.data();int count=data==null?0:data.players().size();
-                    line(c,"● В СЕТИ · "+count+" игроков",rx,318,0xFF86C85A);
-                }else line(c,"Подключи общий сервер друзей во вкладке «Дуэль»",rx,318,MUTED);
-            }
-        }else{
-            int w=Math.min(500,width-32),x0=(width-w)/2,gap=8,half=(w-gap)/2,y=102;
-            homeCard(c,x0,y,half,28,0xFF86C85A,"БЫСТРАЯ ИГРА","",true);
-            homeCard(c,x0+half+gap,y,half,28,0xFFF0B76E,"НОВАЯ ПАРТИЯ","",false);
-            homeCard(c,x0,y+34,w,28,0xFFF0B76E,"ДУЭЛЬ С ИГРОКОМ","",true);
-            homeCard(c,x0,y+68,half,28,0xFFCDA17D,"РАЗБОР","",false);
-            homeCard(c,x0+half+gap,y+68,half,28,0xFF91AA84,"ПРОФИЛЬ","",false);
-            homeCard(c,x0,y+102,half,28,0xFF9B88BD,"ДВИЖОК","",false);
-            homeCard(c,x0+half+gap,y+102,half,28,0xFF779FC5,"ВИД","",false);
-            line(c,ChessMCClient.PRESENCE.connected()?"СЕТЬ ПОДКЛЮЧЕНА":"Сеть друзей настраивается во вкладке «Дуэль»",x,245,MUTED);
-        }
-    }
+    private void drawHome(DrawContext c){ }
     private void drawEngine(DrawContext c){
         if(analysisDisplay)return;
         int w=Math.min(420,width-32),x=(width-w)/2;
@@ -551,17 +570,20 @@ public final class ChessHubScreen extends Screen {
             }
             return;
         }
-        int half=(panelW-4)/2, y=by+66;
+        int half=(panelW-4)/2, y=by+60;
         button("<",panelX,y,half,()->navigateReview(-1));
         button(">",panelX+half+4,y,half,()->navigateReview(1));
-        button("Этот ход",panelX,y+22,panelW,()->runReview(false));
-        button(analysis!=null&&!analysis.isDone()?"Остановить":"Вся партия",panelX,y+44,panelW,()->{
+        button("Этот ход",panelX,y+22,half,()->runReview(false));
+        button(analysis!=null&&!analysis.isDone()?"Стоп":"Весь разбор",panelX+half+4,y+22,half,()->{
             if(analysis!=null&&!analysis.isDone()) {cancelAnalysis();refresh();} else runReview(true);
         });
-        button(switch(reviewView){case 0->"Почему ход?";case 1->"Статистика";case 2->ThemeConfig.bestArrow()?"Лучший ход":"К доске";default->"К доске";},panelX,y+66,panelW,()->{reviewView=(reviewView+1)%(ThemeConfig.bestArrow()?4:3);refresh();});
-        if(y+108<=height-18)button("История / PGN",panelX,y+88,panelW,()->{cancelAnalysis();review=null;reviewView=0;refresh();});
-        else button("PGN / история",bx,height-38,Math.max(60,cell*8),()->{cancelAnalysis();review=null;reviewView=0;refresh();});
-
+        button(switch(reviewView){case 0->"Почему?";case 1->"Статистика";case 2->ThemeConfig.bestArrow()?"Лучший":"Доска";default->"Доска";},panelX,y+44,half,()->{reviewView=(reviewView+1)%(ThemeConfig.bestArrow()?4:3);refresh();});
+        button("Вариант",panelX+half+4,y+44,half,()->{
+            var ply=review.moves().get(reviewIndex);
+            startVariation(reviewView==3?ply.before():ply.after(),Tab.REVIEW,false);
+        });
+        button("История",panelX,y+66,half,()->{cancelAnalysis();review=null;reviewView=0;refresh();});
+        button("PGN",panelX+half+4,y+66,half,()->{client.keyboard.setClipboard(review.pgn());message="PGN скопирован";});
     }
     private void importPgn() {
         try {openReview(ReviewGame.parse(client.keyboard.getClipboard(),"Импорт PGN"));message="PGN загружен; автоматический анализ запущен";}
@@ -619,7 +641,7 @@ public final class ChessHubScreen extends Screen {
             } catch(Exception e){message="Бот не смог рассчитать ход: "+safeError(e);if(!game.board.legalMoves().isEmpty())game.play(game.board.legalMoves().getFirst());}
             bot=null;botFen=null;
             tryPremove();
-            if(game.finished())refresh();
+            refresh();
         } else if(bot==null) {
             botFen=game.board.getFen();String fen=botFen;var level=game.level;
             bot=WORK.submit(()->ChessEngine.choose(fen,level));
@@ -638,11 +660,11 @@ public final class ChessHubScreen extends Screen {
         if(tab==Tab.PLAY){if(game.mode!=LocalGame.Mode.ONLINE)tickGame();tickLive();}
         if(game.finished())GameArchive.store(game);
         c.fill(0,0,width,height,BG);
-        c.fill(8,8,width-8,height-8,PANEL);
-        c.drawCenteredTextWithShadow(textRenderer,"ChessMC",width/2,15,WHITE);
+        c.drawCenteredTextWithShadow(textRenderer,"ChessMC",width/2,8,WHITE);
         drawNavigation(c);
         if(tab==Tab.HOME) drawHome(c);
         else if(tab==Tab.PLAY) drawPlay(c);
+        else if(tab==Tab.PRACTICE) drawPractice(c);
         else if(tab==Tab.SETUP) {
             if(height>225)c.drawCenteredTextWithShadow(textRenderer,"Локальная игра • без аккаунта",width/2,height-20,MUTED);
         } else if(tab==Tab.PROFILE) drawProfile(c);
@@ -653,31 +675,99 @@ public final class ChessHubScreen extends Screen {
         if(!message.isBlank()) c.drawTextWithShadow(textRenderer,trim(message,width-26),13,height-18,ACCENT);
         super.render(c,mx,my,delta);
     }
+    private Board viewedGameBoard(){
+        if(viewPly<0)return game.board;
+        String fen=PositionLine.fenAt(game.history(),game.board.getFen(),currentViewPly());
+        if(!fen.equals(historyFen)){historyBoard.loadFromFen(fen);historyFen=fen;}
+        return historyBoard;
+    }
+    private String nameOf(Side side){
+        if(game.mode==LocalGame.Mode.ONLINE)return game.onlineName(side);
+        if(game.mode==LocalGame.Mode.FRIEND)return side==Side.WHITE?"Белые":"Чёрные";
+        if(game.mode==LocalGame.Mode.BOT&&game.human!=side)return game.botName;
+        return client.getSession().getUsername();
+    }
+    private void drawPlayer(DrawContext c,Side side,int y){
+        String name=nameOf(side),time=clock(side);
+        int size=13,bw=cell*8,tw=textRenderer.getWidth(time)+7;
+        BlockAvatar.draw(c,name,bx,y,size);
+        c.drawTextWithShadow(textRenderer,trim(name,bw-size-tw-8),bx+size+4,y+3,WHITE);
+        c.fill(bx+bw-tw,y,bx+bw,y+14,game.board.getSideToMove()==side&&!game.finished()?0xFF515653:0xFF303335);
+        c.drawTextWithShadow(textRenderer,time,bx+bw-textRenderer.getWidth(time)-3,y+3,WHITE);
+    }
     private void drawPlay(DrawContext c) {
-        var hist=game.history(); Move last=hist.isEmpty()?null:hist.getLast().move();
+        var hist=game.history();int at=currentViewPly();
+        Move last=at==0?null:hist.get(at-1).move();
+        Board board=viewedGameBoard();
         Set<Square> legal=new HashSet<>();
-        if(selected!=null&&game.humanTurn())for(Move m:game.board.legalMoves())if(m.getFrom()==selected)legal.add(m.getTo());
-        drawBoard(c,game.board,flipped,last,selected,legal);
+        if(viewPly<0&&selected!=null&&game.humanTurn())for(Move m:board.legalMoves())if(m.getFrom()==selected)legal.add(m.getTo());
+        drawBoard(c,board,flipped,last,viewPly<0?selected:null,legal);
+        drawPlayer(c,flipped?Side.WHITE:Side.BLACK,by-16);
+        drawPlayer(c,flipped?Side.BLACK:Side.WHITE,by+cell*8+13);
+        String status=game.finished()?game.reason()+" "+game.result():game.botTurn()?"Ход бота":game.board.isKingAttacked()?"Шах":"Ход "+(game.board.getSideToMove()==Side.WHITE?"белых":"чёрных");
         var st=ONLINE.state();
-        String mode=game.mode==LocalGame.Mode.BOT?game.botName:game.mode==LocalGame.Mode.ONLINE&&st!=null?(game.human==Side.WHITE?st.black():st.white()):"Два игрока";
-        BlockAvatar.draw(c,mode,panelX,by,14);
-        line(c,mode,panelX+18,by+3,WHITE);
-        String mine=client.getSession().getUsername();
-        BlockAvatar.draw(c,mine,panelX,by+17,14);
-        line(c,mine,panelX+18,by+19,WHITE);
-        line(c,"Б "+clock(Side.WHITE)+"  Ч "+clock(Side.BLACK),panelX,by+34,MUTED);
-        String status=game.finished()?game.reason()+" "+game.result():game.botTurn()?"Бот думает…":game.board.isKingAttacked()?"Шах!":"Ход "+(game.board.getSideToMove()==Side.WHITE?"белых":"чёрных");
-        line(c,status,panelX,by+47,ACCENT);
-        line(c,premoveTo!=null?"Премув: "+premoveFrom+"-"+premoveTo:"Ходов: "+hist.size(),panelX,by+60,MUTED);
-        if(live&&game.mode==LocalGame.Mode.BOT&&liveResult!=null){
+        if(game.finished()&&st!=null&&"received".equals(st.rematch()))status="Предложен реванш";
+        else if(game.finished()&&st!=null&&"sent".equals(st.rematch()))status="Ждём реванш";
+        else if(viewPly>=0&&at<hist.size())status="Просмотр • "+at+"/"+hist.size();
+        else if(!game.finished()&&live&&viewPly<0&&game.mode==LocalGame.Mode.BOT&&liveResult!=null)status=liveResult.category().badge+" "+liveResult.label();
+        c.drawTextWithShadow(textRenderer,trim(status,panelW),panelX,by,ACCENT);
+        if(!promotion.isEmpty())return;
+        drawMoveList(c,hist,at);
+        if(live&&viewPly<0&&game.mode==LocalGame.Mode.BOT&&liveResult!=null){
             var r=liveResult;
-            line(c,r.category().badge+" "+r.label()+" d"+r.depth(),panelX,by+73,r.category().color);
             if(ThemeConfig.badge()&&liveCompletedIndex>=0&&liveCompletedIndex<hist.size()&&hist.size()-liveCompletedIndex<=2)
                 moveBadge(c,hist.get(liveCompletedIndex).move().getTo(),flipped,r.category());
             if(ThemeConfig.evalBar())drawEvalBar(c,game.human==Side.WHITE?r.score():-r.score(),flipped);
         }
-        if(live&&game.mode==LocalGame.Mode.BOT&&liveResult!=null&&height>280)
-            c.drawWrappedTextWithShadow(textRenderer,Text.literal(explain(liveResult)),panelX,by+180,panelW,MUTED);
+    }
+    private void drawPractice(DrawContext c){
+        if(variation==null)return;
+        var hist=variation.moves();int at=variation.cursor();Board board=variation.board();
+        Set<Square> legal=new HashSet<>();
+        if(selected!=null)for(Move m:board.legalMoves())if(m.getFrom()==selected)legal.add(m.getTo());
+        drawBoard(c,board,practiceFlip,at==0?null:hist.get(at-1).move(),selected,legal);
+        line(c,"Вариант · без часов",bx,by-14,MUTED);
+        c.drawTextWithShadow(textRenderer,trim(board.isMated()?"Мат":board.isStaleMate()?"Пат":board.getSideToMove()==Side.WHITE?"Ход белых":"Ход чёрных",panelW),panelX,by,ACCENT);
+        if(promotion.isEmpty())drawMoveList(c,hist,at);
+    }
+    private int moveTop(){return by+14;}
+    private int moveRows(){return Math.max(1,(controlY()-moveTop()-3)/12);}
+    private int firstMoveRow(int count,int at,int offset){
+        int max=Math.max(0,(count+offset+1)/2-moveRows());
+        return Math.min(max,Math.max(0,(Math.max(0,at-1)+offset)/2-moveRows()/2));
+    }
+    private int startBlack(List<LocalGame.Ply> hist){return hist.isEmpty()?0:hist.getFirst().before().split(" ")[1].equals("b")?1:0;}
+    private int firstMoveNumber(List<LocalGame.Ply> hist){return hist.isEmpty()?1:Integer.parseInt(hist.getFirst().before().split(" ")[5]);}
+    private void drawMoveList(DrawContext c,List<LocalGame.Ply> hist,int at){
+        if(!notationSource.equals(hist)){notationSource=List.copyOf(hist);notation=PositionLine.san(hist);}
+        int rows=moveRows(),top=moveTop(),offset=startBlack(hist),first=firstMoveRow(hist.size(),at,offset);
+        int column=(panelW-28)/2;
+        c.fill(panelX,top,panelX+panelW,top+rows*12,0xFF27292B);
+        for(int r=0;r<rows;r++){
+            int row=first+r,y=top+r*12,white=row*2-offset,black=white+1;
+            if(white>=hist.size()&&black>=hist.size())break;
+            if(r%2==0)c.fill(panelX,y,panelX+panelW,y+12,0xFF323537);
+            c.drawTextWithShadow(textRenderer,(firstMoveNumber(hist)+row)+".",panelX+3,y+2,MUTED);
+            for(int side=0;side<2;side++){
+                int i=side==0?white:black,x=panelX+28+column*side;
+                if(i<0||i>=hist.size())continue;
+                if(at==i+1)c.fill(x,y,x+column,y+12,0xFF59694E);
+                String san=i<notation.length?notation[i]:hist.get(i).move().toString();
+                c.drawTextWithShadow(textRenderer,trim(san,column-3),x+2,y+2,WHITE);
+            }
+        }
+        if(hist.isEmpty())c.drawTextWithShadow(textRenderer,"Ходов пока нет",panelX+4,top+3,MUTED);
+    }
+    private boolean clickMoveList(Click click){
+        if((tab!=Tab.PLAY&&tab!=Tab.PRACTICE)||!promotion.isEmpty()||click.x()<panelX+28||click.x()>=panelX+panelW||click.y()<moveTop()||click.y()>=moveTop()+moveRows()*12)return false;
+        if(tab==Tab.PRACTICE&&variation==null)return false;
+        var hist=tab==Tab.PRACTICE?variation.moves():game.history();
+        int at=tab==Tab.PRACTICE?variation.cursor():currentViewPly();
+        int offset=startBlack(hist),row=firstMoveRow(hist.size(),at,offset)+(int)(click.y()-moveTop())/12;
+        int col=click.x()>=panelX+28+(panelW-28)/2?1:0;
+        int item=row*2+col-offset;
+        if(item>=0&&item<hist.size()){if(tab==Tab.PRACTICE)seekPractice(item+1);else seekGame(item+1);}
+        return true;
     }
     private String clock(Side side) {
         if(game.minutes==0)return "∞";
@@ -730,7 +820,7 @@ public final class ChessHubScreen extends Screen {
             line(c,r.source()+" d"+r.depth()+"  "+eval(r.score()),panelX,by+26,WHITE);
             line(c,"Лучший: "+r.best(),panelX,by+39,MUTED);
             line(c,String.format(Locale.ROOT,"EP −%.2f",r.expectedLoss()),panelX,by+52,MUTED);
-            if(height>295)c.drawWrappedTextWithShadow(textRenderer,Text.literal(explain(r)),panelX,by+180,panelW,MUTED);
+            if(height>325)c.drawWrappedTextWithShadow(textRenderer,Text.literal(explain(r)),panelX,by+155,panelW,MUTED);
         }else{
             line(c,"Оценка: не рассчитана",panelX,by+14,MUTED);
             line(c,"Готово: "+reviews.size()+"/"+review.moves().size(),panelX,by+28,ACCENT);
@@ -783,7 +873,7 @@ public final class ChessHubScreen extends Screen {
             int x=bx+f*cell,y=by+r*cell;Square s=square(f,r,flip);
             c.fill(x,y,x+cell,y+cell,(r+f)%2==0?theme.light():theme.dark());
             if(last!=null&&(s==last.getFrom()||s==last.getTo()))c.fill(x,y,x+cell,y+cell,BoardAppearance.alpha(theme.highlight(),110));
-            if(tab==Tab.PLAY&&(s==premoveFrom||s==premoveTo))c.fill(x,y,x+cell,y+cell,0x99E26464);
+            if(tab==Tab.PLAY&&viewPly<0&&(s==premoveFrom||s==premoveTo))c.fill(x,y,x+cell,y+cell,0x99E26464);
             if(s==selection)c.fill(x,y,x+cell,y+cell,BoardAppearance.alpha(theme.highlight(),175));
             if(checked==s)c.fill(x,y,x+cell,y+cell,0x99EF5959);
             PieceArt.draw(c,board.getPiece(s),x,y,cell,theme.style(),theme.scale());
@@ -792,7 +882,7 @@ public final class ChessHubScreen extends Screen {
                 c.fill(cx-d,cy-d,cx+d,cy+d,BoardAppearance.alpha(theme.highlight(),205));
             }
         }
-        if(tab==Tab.PLAY||tab==Tab.REVIEW)for(Arrow a:arrows)drawArrow(c,a,flip);
+        if(tab==Tab.PLAY||tab==Tab.REVIEW||tab==Tab.PRACTICE)for(Arrow a:arrows)drawArrow(c,a,flip);
         if(theme.coordinates())for(int i=0;i<8;i++){
             c.drawCenteredTextWithShadow(textRenderer,String.valueOf((char)((flip?'h':'a')+(flip?-i:i))),bx+i*cell+cell/2,by+cell*8+2,MUTED);
             c.drawCenteredTextWithShadow(textRenderer,String.valueOf(flip?i+1:8-i),bx-7,by+i*cell+cell/2-4,MUTED);
@@ -817,7 +907,7 @@ public final class ChessHubScreen extends Screen {
         return square((int)((click.x()-bx)/cell),(int)((click.y()-by)/cell),flip);
     }
     private void tryPremove(){
-        if(premoveFrom==null||premoveTo==null||!game.humanTurn()||game.mode==LocalGame.Mode.FRIEND||game.mode==LocalGame.Mode.ONLINE&&ONLINE.busy())return;
+        if(viewPly>=0||tab!=Tab.PLAY||premoveFrom==null||premoveTo==null||!game.humanTurn()||game.mode==LocalGame.Mode.FRIEND||game.mode==LocalGame.Mode.ONLINE&&ONLINE.busy())return;
         Square from=premoveFrom,to=premoveTo;premoveFrom=premoveTo=null;
         game.board.legalMoves().stream().filter(m->m.getFrom()==from&&m.getTo()==to)
                 .sorted(Comparator.comparing(m->!m.getPromotion().name().endsWith("QUEEN"))).findFirst().ifPresent(this::play);
@@ -831,7 +921,8 @@ public final class ChessHubScreen extends Screen {
         return Square.valueOf(""+(char)('A'+file)+(rank+1));
     }
     @Override public boolean mouseClicked(Click click,boolean doubled){
-        if(click.button()==0&&click.y()>=30&&click.y()<53){
+        if(click.button()==0){arrows.clear();rightStart=null;}
+        if(click.button()==0&&click.y()>=23&&click.y()<45){
             int gap=4,navW=Math.max(1,(width-20-gap*4)/5),dx=(int)click.x()-10;
             if(dx>=0&&dx<5*(navW+gap)){
                 int index=dx/(navW+gap);
@@ -841,13 +932,22 @@ public final class ChessHubScreen extends Screen {
                 }
             }
         }
-        if(tab==Tab.HOME&&click.button()==0&&homeActionAt(click.x(),click.y()))return true;
-        if(click.button()==0) arrows.clear();
-        Square target=target(click,tab==Tab.PLAY&&flipped);
-        if((tab==Tab.PLAY||tab==Tab.REVIEW)&&click.button()==1&&target!=null){rightStart=target;return true;}
+        if(click.button()==0&&clickMoveList(click))return true;
+        Square target=target(click,tab==Tab.PLAY&&flipped||tab==Tab.PRACTICE&&practiceFlip);
+        if((tab==Tab.PLAY||tab==Tab.REVIEW||tab==Tab.PRACTICE)&&click.button()==1&&target!=null){rightStart=target;return true;}
+        if(tab==Tab.PRACTICE&&variation!=null&&click.button()==0&&target!=null&&promotion.isEmpty()){
+            var legal=variation.board().legalMoves();
+            if(selected!=null){
+                var choices=legal.stream().filter(m->m.getFrom()==selected&&m.getTo()==target).toList();
+                if(choices.size()>1){promotion=choices;refresh();return true;}
+                if(choices.size()==1){play(choices.getFirst());return true;}
+            }
+            selected=legal.stream().anyMatch(m->m.getFrom()==target)?target:null;
+            return true;
+        }
         if(tab==Tab.PLAY&&click.button()==0&&target!=null&&promotion.isEmpty()){
             arrows.clear();
-            if(game.finished())return true;
+            if(game.finished()||viewPly>=0)return true;
             if(!game.humanTurn()&&game.mode!=LocalGame.Mode.FRIEND){
                 if(selected==null){
                     Piece piece=game.board.getPiece(target);
@@ -869,16 +969,18 @@ public final class ChessHubScreen extends Screen {
     }
     @Override public boolean mouseReleased(Click click){
         if(rightStart!=null&&click.button()==1){
-            Square end=target(click,tab==Tab.PLAY&&flipped);
+            Square end=target(click,tab==Tab.PLAY&&flipped||tab==Tab.PRACTICE&&practiceFlip);
             if(end!=null){Arrow a=new Arrow(rightStart,end);if(!arrows.remove(a)&&arrows.size()<32)arrows.add(a);}
             rightStart=null;return true;
         }
         return super.mouseReleased(click);
     }
     private void play(Move move){
+        if(tab==Tab.PRACTICE&&variation!=null){variation.play(move);selected=null;refresh();return;}
+        if(viewPly>=0)return;
         if(game.mode==LocalGame.Mode.ONLINE)ONLINE.move(move.toString(),game.history().size());
         else game.play(move);
-        selected=null;if(game.finished())refresh();
+        selected=null;refresh();
     }
     private static String safeError(Throwable e){
         if(e instanceof ExecutionException&&e.getCause()!=null)e=e.getCause();
@@ -890,6 +992,7 @@ public final class ChessHubScreen extends Screen {
         ONLINE.adopt(ThemeConfig.relayAddress(),acceptedState);
         ChessMCClient.PRESENCE.disconnect();
         LocalGame game=ChessMCClient.GAME;
+        if(game.finished())GameArchive.store(game);
         game.start(LocalGame.Mode.ONLINE,ChessEngine.Level.MEDIUM,Side.valueOf(acceptedState.color()),acceptedState.minutes());
         game.syncOnline(acceptedState);
         Screen previous=mc.currentScreen;

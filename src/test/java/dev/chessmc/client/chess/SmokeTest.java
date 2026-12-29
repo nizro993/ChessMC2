@@ -22,7 +22,10 @@ public final class SmokeTest {
         var ply=replay.moves().get(2);
         var report=ChessEngine.review(ply.before(),ply.move());
         check(report.loss()>=0&&report.depth()>=1,"Review");
-        game.undo();check(!game.finished()&&game.history().size()==3,"Undo");
+        game.undo();check(game.finished()&&game.history().size()==4,"No undo in friend mode");
+        game.start(LocalGame.Mode.BOT,ChessEngine.Level.MEDIUM,Side.WHITE,0);
+        san(game,"e4");game.undo();check(game.history().isEmpty(),"Bot practice undo");
+        san(game,"e4");
         for(ChessEngine.Level level:ChessEngine.Level.values()){
             Move bot=ChessEngine.choose(game.board.getFen(),level);
             check(game.board.legalMoves().contains(bot),"Legal move: "+level);

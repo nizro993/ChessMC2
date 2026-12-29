@@ -46,12 +46,13 @@ public final class Relay {
     }
     private static final class Seat {
         final String token=Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32));
-        final String name; final Room room; final Side side;
+        final String name; final Room room; final Side side; Seat next; boolean departed;
         Seat(String name,Room room,Side side){this.name=name;this.room=room;this.side=side;}
     }
     private static final class Room {
         final int minutes; final LocalGame game=new LocalGame(); final long created=System.currentTimeMillis();
         long active=created; String code=""; Seat white,black; boolean waiting=true,closed=false;
+        Side rematchFrom,drawFrom;
         Room(int minutes){this.minutes=minutes;game.start(LocalGame.Mode.FRIEND,
                 dev.chessmc.client.chess.ChessEngine.Level.MEDIUM,Side.WHITE,minutes);}
         Seat add(String name) {
@@ -110,7 +111,9 @@ public final class Relay {
         return new State(s.token,r.code,r.closed?"closed":r.waiting?"waiting":"playing",s.side.name(),
                 r.white==null?"":r.white.name,r.black==null?"":r.black.name,r.minutes,
                 r.game.history().stream().map(p->p.move().toString()).toList(),r.game.clock(Side.WHITE),
-                r.game.clock(Side.BLACK),r.game.result(),r.game.reason());
+                r.game.clock(Side.BLACK),r.game.result(),r.game.reason(),
+                r.rematchFrom==null?"none":r.rematchFrom==s.side?"sent":"received",
+                r.drawFrom==null?"none":r.drawFrom==s.side?"sent":"received");
     }
     private static String inviteId(){
         String alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";StringBuilder b=new StringBuilder();
@@ -226,6 +229,11 @@ public final class Relay {
         Seat s=byToken.get(token);
         if(s==null)return new Response(null,"Session expired");
         Room r=s.room;r.active=System.currentTimeMillis();r.tick();
+        // Old tokens can discover the next game but cannot submit any action to it.
+        if(s.next!=null) {
+            Seat next=s.next;next.room.active=System.currentTimeMillis();
+            return new Response(state(next),action.equals("poll")||action.equals("rematch")?null:"Previous game has ended");
+        }
         switch(action){
             case "poll": break;
             case "move":
@@ -233,10 +241,40 @@ public final class Relay {
                         q.ply()!=r.game.history().size())return new Response(state(s),"Not your turn or stale position");
                 Move move=r.game.board.legalMoves().stream().filter(m->m.toString().equalsIgnoreCase(q.move())).findFirst().orElse(null);
                 if(move==null||!r.game.play(move))return new Response(state(s),"Illegal move");
+                if(r.drawFrom!=null&&r.drawFrom!=s.side)r.drawFrom=null;
+                break;
+            case "draw":
+                if(r.waiting||r.closed||r.game.finished())return new Response(state(s),"No active game");
+                if(r.drawFrom==null)r.drawFrom=s.side;
+                else if(r.drawFrom!=s.side){r.game.draw();r.drawFrom=null;}
+                break;
+            case "decline_draw":
+                if(r.drawFrom!=null&&r.drawFrom!=s.side)r.drawFrom=null;
+                break;
+            case "resign":
+                if(r.waiting||r.closed)return new Response(state(s),"No active game");
+                if(!r.game.finished())r.game.finish(s.side==Side.WHITE?"0-1":"1-0","Сдача");
+                r.drawFrom=null;
+                break;
+            case "rematch":
+                if(r.waiting||r.closed||!r.game.finished()||r.white==null||r.black==null||r.white.departed||r.black.departed)
+                    return new Response(state(s),"Finish the game first");
+                if(r.rematchFrom==null){r.rematchFrom=s.side;break;}
+                if(r.rematchFrom==s.side)break;
+                if(rooms.size()>=128)return new Response(state(s),"Relay is full");
+                Room next=new Room(r.minutes);rooms.add(next);
+                r.black.next=next.add(r.black.name);
+                r.white.next=next.add(r.white.name);
+                r.rematchFrom=null;
+                return new Response(state(s.next),null);
+            case "cancel_rematch":
+                if(r.rematchFrom==s.side)r.rematchFrom=null;
                 break;
             case "leave":
+                s.departed=true;
                 if(r.waiting){r.closed=true;byCode.remove(r.code);queue.remove(r);}
                 else if(!r.game.finished())r.game.finish(s.side==Side.WHITE?"0-1":"1-0","Сдача");
+                r.rematchFrom=null;r.drawFrom=null;
                 break;
             default:return new Response(state(s),"Unknown action");
         }

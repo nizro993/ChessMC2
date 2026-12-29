@@ -25,6 +25,7 @@ public final class LocalGame {
 
     public List<Ply> history() { return List.copyOf(history); }
     public String result() { return result; }
+    public String onlineName(Side side){return side==Side.WHITE?onlineWhite:onlineBlack;}
     public String reason() { return reason; }
     public boolean finished() { return !result.equals("*"); }
     public boolean botTurn() { return !finished() && mode == Mode.BOT && board.getSideToMove() != human; }
@@ -88,7 +89,7 @@ public final class LocalGame {
     public void draw() { if (!finished() && mode == Mode.FRIEND) finish("1/2-1/2", "Ничья по соглашению"); }
     public void finish(String result, String reason) { this.result = result; this.reason = reason; stopClock(); }
     public void undo() {
-        if (history.isEmpty() || mode==Mode.ONLINE) return;
+        if (history.isEmpty() || mode!=Mode.BOT) return;
         int count = mode == Mode.BOT && board.getSideToMove() == human ? 2 : 1;
         for (int i=0;i<count && !history.isEmpty();i++) {
             Ply last = history.removeLast();

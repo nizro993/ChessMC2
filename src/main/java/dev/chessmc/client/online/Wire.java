@@ -6,7 +6,8 @@ import java.util.List;
 public final class Wire {
     public record Request(String action, String code, String name, int minutes, String move, int ply) {}
     public record State(String token, String code, String phase, String color, String white, String black,
-                        int minutes, List<String> moves, long whiteMs, long blackMs, String result, String reason) {}
+                        int minutes, List<String> moves, long whiteMs, long blackMs, String result, String reason,
+                        String rematch, String drawOffer) {}
     public record Response(State state, String error) {}
 
     /** Lightweight, temporary presence. Player IDs are random relay tokens, not Minecraft UUIDs. */

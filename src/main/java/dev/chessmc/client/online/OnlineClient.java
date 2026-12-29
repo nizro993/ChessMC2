@@ -20,6 +20,7 @@ public final class OnlineClient {
     private long next;
     private boolean leaving;
     private Request pending;
+    private String pendingToken;
     public State state(){return state;}
     public boolean busy(){return work!=null;}
     public String error(){return error;}
@@ -57,12 +58,17 @@ public final class OnlineClient {
     public void move(String move,int ply){
         if(state==null)return;
         Request request=new Request("move",null,null,0,move,ply);
-        if(busy())pending=request;else send(request);
+        if(busy()){pending=request;pendingToken=state.token();}else send(request);
+    }
+    public void action(String action){
+        if(state==null)return;
+        Request q=new Request(action,null,null,0,null,state.moves().size());
+        if(busy()){pending=q;pendingToken=state.token();}else send(q);
     }
     public void leave(){
         if(state==null)return;
         Request request=new Request("leave",null,null,0,null,0);
-        if(busy())pending=request;else{leaving=true;send(request);}
+        if(busy()){pending=request;pendingToken=state.token();}else{leaving=true;send(request);}
     }
     public void disconnect(){if(work!=null)work.cancel(true);work=null;state=null;pending=null;leaving=false;error="Disconnected locally";}
     private void send(Request q){
@@ -84,14 +90,15 @@ public final class OnlineClient {
                 if(response==null)throw new IllegalStateException();
                 error=response.error()==null?"":response.error();
                 if(response.state()!=null)state=response.state();
-                else if("Session expired".equals(error))state=null;
+                else if("Session expired".equals(error)){state=null;pending=null;}
                 if(leaving&&response.state()!=null&&response.error()==null)state=null;
             }catch(Exception e){error="Connection interrupted; retrying";}
             work=null;leaving=false;next=System.currentTimeMillis()+900;
             if(state!=null&&pending!=null){
                 Request q=pending;pending=null;
+                if(!state.token().equals(pendingToken))return true;
                 if(q.action().equals("leave")){leaving=true;send(q);}
-                else if(q.ply()==state.moves().size())send(q);
+                else if(!q.action().equals("move")||q.ply()==state.moves().size())send(q);
             }
             return true;
         }

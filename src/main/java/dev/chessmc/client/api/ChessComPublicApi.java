@@ -82,7 +82,7 @@ public final class ChessComPublicApi {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(12))
                 .header("Accept", "application/json")
-                .header("User-Agent", "ChessMC-Minecraft/0.8.0 (independent client mod)")
+                .header("User-Agent", "ChessMC-Minecraft/0.9.0 (independent client mod)")
                 .GET()
                 .build();
 
