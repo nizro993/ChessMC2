@@ -39,6 +39,21 @@ public final class OnlineClient {
         try{endpoint=endpoint(address);send(new Request(action,code,name,minutes,null,0));}
         catch(Exception e){error=e.getMessage();}
     }
+    /** Adopt the server-issued seat after a direct duel invitation was accepted. */
+    public void adopt(String address, State acceptedState) {
+        if (acceptedState == null) return;
+        try {
+            if (work != null) work.cancel(true);
+            work = null; pending = null; leaving = false;
+            endpoint = endpoint(address);
+            state = acceptedState;
+            error = "";
+            next = 0;
+        } catch (Exception e) {
+            error = "Cannot join duel: " + (e.getMessage() == null ? "invalid relay" : e.getMessage());
+        }
+    }
+
     public void move(String move,int ply){
         if(state==null)return;
         Request request=new Request("move",null,null,0,move,ply);

@@ -82,7 +82,7 @@ public final class ChessComPublicApi {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(12))
                 .header("Accept", "application/json")
-                .header("User-Agent", "BlockKnight-Minecraft/0.5.0 (independent client mod)")
+                .header("User-Agent", "BlockKnight-Minecraft/0.7.0 (independent client mod)")
                 .GET()
                 .build();
 
