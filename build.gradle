@@ -55,7 +55,7 @@ publishing {
 tasks.register('chessSmokeTest', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.blockknight.client.chess.SmokeTest'
+    mainClass = 'dev.chessmc.client.chess.SmokeTest'
 }
 tasks.named('check') { dependsOn 'chessSmokeTest' }
 // This project uses a self-contained JavaExec smoke test, not JUnit discovery.
@@ -70,19 +70,19 @@ dependencies {
 }
 tasks.register('relayJar', Jar) {
     dependsOn classes
-    archiveFileName = "blockknight-relay-${project.version}.jar"
+    archiveFileName = "chessmc-relay-${project.version}.jar"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes 'Main-Class': 'dev.blockknight.client.online.Relay' }
+    manifest { attributes 'Main-Class': 'dev.chessmc.client.online.Relay' }
     from(sourceSets.main.output) {
-        include 'dev/blockknight/client/online/Relay*.class'
-        include 'dev/blockknight/client/online/Wire*.class'
-        include 'dev/blockknight/client/chess/LocalGame*.class'
-        include 'dev/blockknight/client/chess/ChessEngine*.class'
-        include 'dev/blockknight/client/chess/Stockfish*.class'
-        include 'dev/blockknight/client/chess/AnalysisOptions*.class'
-        include 'dev/blockknight/client/chess/MoveCategory*.class'
-        include 'dev/blockknight/client/chess/MoveClassifier*.class'
-        include 'dev/blockknight/client/chess/OpeningBook*.class'
+        include 'dev/chessmc/client/online/Relay*.class'
+        include 'dev/chessmc/client/online/Wire*.class'
+        include 'dev/chessmc/client/chess/LocalGame*.class'
+        include 'dev/chessmc/client/chess/ChessEngine*.class'
+        include 'dev/chessmc/client/chess/Stockfish*.class'
+        include 'dev/chessmc/client/chess/AnalysisOptions*.class'
+        include 'dev/chessmc/client/chess/MoveCategory*.class'
+        include 'dev/chessmc/client/chess/MoveClassifier*.class'
+        include 'dev/chessmc/client/chess/OpeningBook*.class'
     }
     from { configurations.relayDeps.collect { it.isDirectory() ? it : zipTree(it) } }
     exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class'
@@ -90,16 +90,40 @@ tasks.register('relayJar', Jar) {
 tasks.register('relaySmokeTest', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.blockknight.client.online.RelaySmokeTest'
+    mainClass = 'dev.chessmc.client.online.RelaySmokeTest'
 }
 tasks.named('check') { dependsOn 'relaySmokeTest' }
 
-tasks.named('jar') { from('third-party') { into 'META-INF/blockknight-licenses' } }
-tasks.named('relayJar') { from('third-party') { into 'META-INF/blockknight-licenses' }; from('LICENSE') { into 'META-INF/blockknight-licenses' } }
+tasks.named('jar') { from('third-party') { into 'META-INF/chessmc-licenses' } }
+tasks.named('relayJar') { from('third-party') { into 'META-INF/chessmc-licenses' }; from('LICENSE') { into 'META-INF/chessmc-licenses' } }
 
 tasks.register('analysisSmokeTest', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.blockknight.client.chess.AnalysisSmokeTest'
+    mainClass = 'dev.chessmc.client.chess.AnalysisSmokeTest'
 }
 tasks.named('check') { dependsOn 'analysisSmokeTest' }
+
+// Smoke test for the new direct-invitation presence flow.
+tasks.register('presenceSmokeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.chessmc.client.online.PresenceSmokeTest'
+}
+tasks.named('check') { dependsOn 'presenceSmokeTest' }
+
+// Export actual task outputs, never guess the versioned JAR name.
+// Each Sync has its own directory so sources, dev jars and relay cannot mix.
+tasks.register('stageModArtifact', Sync) {
+    dependsOn tasks.named('remapJar')
+    from(tasks.named('remapJar').flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir('artifacts/mod'))
+}
+tasks.register('stageRelayArtifact', Sync) {
+    dependsOn tasks.named('relayJar')
+    from(tasks.named('relayJar').flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir('artifacts/relay'))
+}
+tasks.register('stageArtifacts') {
+    dependsOn 'stageModArtifact', 'stageRelayArtifact'
+}

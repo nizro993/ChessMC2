@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "id": "blockknight",
+  "id": "chessmc",
   "version": "${version}",
-  "name": "BlockKnight",
+  "name": "ChessMC",
   "description": "An independent client-side chess companion for Minecraft. Not affiliated with Chess.com.",
   "authors": [
-    "BlockKnight contributors"
+    "ChessMC contributors"
   ],
   "license": "MIT",
   "environment": "client",
   "entrypoints": {
     "client": [
-      "dev.blockknight.client.BlockKnightClient"
+      "dev.chessmc.client.ChessMCClient"
     ]
   },
   "depends": {
@@ -19,5 +19,6 @@
     "minecraft": "~1.21.11",
     "java": ">=21",
     "fabric-api": "*"
-  }
+  },
+  "icon": "assets/chessmc/icon.png"
 }

@@ -1,9 +1,9 @@
-"""Render original BlockKnight classic/pixel chess pieces. Requires Pillow only."""
+"""Render original ChessMC classic/pixel chess pieces. Requires Pillow only."""
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from pathlib import Path
 import math
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'src/main/resources/assets/blockknight/textures/gui/pieces'
+OUT=ROOT/'src/main/resources/assets/chessmc/textures/gui/pieces'
 OUT.mkdir(parents=True,exist_ok=True)
 S=4;N=96;W=N*S
 def coords(points):return [(round(x*S),round(y*S)) for x,y in points]
@@ -109,7 +109,7 @@ for side,white in [('white',True),('black',False)]:
 sheet=Image.new('RGB',(768,458),'#172533');draw=ImageDraw.Draw(sheet)
 try:font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',18)
 except OSError:font=ImageFont.load_default()
-draw.text((20,14),'BLOCKKNIGHT  /  CLASSIC',fill='#f5e3ca',font=font)
+draw.text((20,14),'CHESSMC  /  CLASSIC',fill='#f5e3ca',font=font)
 for i,p in enumerate(names):
     for j,s in enumerate(('white','black')):
         x=20+i*122;y=46+j*90
