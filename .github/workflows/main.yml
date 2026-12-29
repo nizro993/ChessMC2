@@ -1,4 +1,4 @@
-name: Build Fabric mod
+name: Build ChessMC Fabric mod
 
 on:
   push:
@@ -23,18 +23,39 @@ jobs:
         with:
           gradle-version: '9.2.1'
 
-      - name: Build
-        run: gradle build relayJar --no-daemon
+      - name: Build, test and stage actual JAR outputs
+        run: gradle clean build stageArtifacts --no-daemon
+
+      - name: Verify staged files
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mods=(build/artifacts/mod/*.jar)
+          relays=(build/artifacts/relay/*.jar)
+          if [[ ${#mods[@]} -ne 1 || ${#relays[@]} -ne 1 ]]; then
+            echo "Expected exactly one mod JAR and one relay JAR"
+            find build -type f -name '*.jar' -print
+            exit 1
+          fi
+          echo "Mod: ${mods[0]}"
+          echo "Relay: ${relays[0]}"
+          jar tf "${mods[0]}" > mod-contents.txt
+          grep -Fx 'fabric.mod.json' mod-contents.txt
+          grep -Fx 'dev/chessmc/client/ChessMCClient.class' mod-contents.txt
+          jar tf "${relays[0]}" > relay-contents.txt
+          grep -Fx 'dev/chessmc/client/online/Relay.class' relay-contents.txt
 
       - name: Upload mod jar
         uses: actions/upload-artifact@v4
         with:
-          name: blockknight-0.5.0
-          path: build/libs/blockknight-0.5.0.jar
+          name: chessmc-mod
+          path: build/artifacts/mod/*.jar
           if-no-files-found: error
+
       - name: Upload optional standalone relay
         uses: actions/upload-artifact@v4
         with:
-          name: blockknight-relay-0.5.0
-          path: build/libs/blockknight-relay-0.5.0.jar
+          name: chessmc-relay
+          path: build/artifacts/relay/*.jar
           if-no-files-found: error
